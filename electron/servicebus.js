@@ -222,22 +222,21 @@ function serialize(m) {
   };
 }
 
-export async function peek({ ns, topic, subscription, queue, deadLetter, max = 200, fromSequenceNumber }) {
+async function withReceiver({ ns, topic, subscription, queue, deadLetter }, read) {
   const opts = { skipParsingBodyAsJson: true, skipConvertingDate: true, subQueueType: deadLetter ? "deadLetter" : undefined };
   const attempt = async (mode) => {
     const { client, auth } = await dataClient(ns, mode);
     const receiver = queue ? client.createReceiver(queue, opts) : client.createReceiver(topic, subscription, opts);
     try {
-      const out = [];
       // The SDK keeps a peek cursor on the shared management link; always start explicitly.
-      let from = fromSequenceNumber != null ? BigInt(fromSequenceNumber) : 0n;
-      while (out.length < max) {
-        const batch = await receiver.peekMessages(Math.min(100, max - out.length), { fromSequenceNumber: toLong(from) });
-        if (!batch.length) break;
-        out.push(...batch);
-        from = BigInt(batch[batch.length - 1].sequenceNumber.toString()) + 1n;
-      }
-      return { auth, messages: out.map(serialize) };
+      const once = (from, n) => receiver.peekMessages(n, { fromSequenceNumber: toLong(from) });
+      // The client doesn't retry, so sign-in problems show up fast. Loading a big queue takes dozens of peeks,
+      // though, and one brief network failure shouldn't end it.
+      const at = (from, n) => once(from, n).catch((e) => {
+        if (!e?.retryable || isAuthError(e)) throw e;
+        return new Promise((r) => setTimeout(r, 1000)).then(() => once(from, n));
+      });
+      return { auth, ...(await read(at)) };
     } finally {
       await receiver.close().catch(() => {});
     }
@@ -260,4 +259,53 @@ export async function peek({ ns, topic, subscription, queue, deadLetter, max = 2
     }
   }
   throw new NoAccessError(ns, acc ?? { read: true, receive: false, listKeys: false, scope: ns.id, connectionString: false });
+}
+
+const PAGE = 250; // the most Service Bus returns per peek
+const seqOf = (m) => BigInt(m.sequenceNumber.toString());
+
+// Reads forward from fromSequenceNumber, stopping at max messages or before toSequenceNumber. next is where
+// to carry on from, or null when there's nothing more in that range.
+export function peek({ max = 200, fromSequenceNumber, toSequenceNumber, ...target }) {
+  return withReceiver(target, async (at) => {
+    const out = [];
+    const to = toSequenceNumber != null ? BigInt(toSequenceNumber) : null;
+    let from = fromSequenceNumber != null ? BigInt(fromSequenceNumber) : 0n;
+    let done = false;
+    while (!done && out.length < max) {
+      const batch = await at(from, Math.min(PAGE, max - out.length));
+      const kept = to === null ? batch : batch.filter((m) => seqOf(m) < to);
+      out.push(...kept);
+      if (batch.length) from = seqOf(batch[batch.length - 1]) + 1n;
+      done = !batch.length || (to !== null && from >= to);
+    }
+    return { messages: out.map(serialize), next: done ? null : from.toString() };
+  });
+}
+
+// The newest messages. Service Bus can't read backwards or say where a queue ends, but peeking past the end
+// returns nothing, so search for the end: probe several positions at once and narrow in on the last one that
+// still has a message. first is the oldest sequence number in the queue, null when it's empty.
+export function peekTail(target) {
+  return withReceiver(target, async (at) => {
+    const [oldest] = await at(0n, 1);
+    if (!oldest) return { messages: [], first: null, from: "0" };
+    const first = seqOf(oldest);
+    const LIMIT = 2n ** 63n - 1n;
+    let lo = first, hi = LIMIT;
+    const narrow = async (points) => {
+      const found = await Promise.all(points.map((p) => at(p, 1)));
+      for (let i = 0; i < points.length; i++) {
+        if (!found[i].length) { hi = points[i]; return; }
+        lo = seqOf(found[i][0]);
+      }
+    };
+    await narrow(Array.from({ length: 14 }, (_, i) => first + 2n ** BigInt(8 + 4 * i)).filter((p) => p < LIMIT));
+    while (hi - lo > BigInt(PAGE)) {
+      const step = (hi - lo) / 16n;
+      const base = lo;
+      await narrow(Array.from({ length: 15 }, (_, i) => base + step * BigInt(i + 1)));
+    }
+    return { messages: (await at(lo, PAGE)).map(serialize), first: first.toString(), from: lo.toString() };
+  });
 }

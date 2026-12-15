@@ -39,6 +39,12 @@ export function peekCache<T>(key: string) {
   return (cache.get(key) as Entry<T> | undefined)?.data;
 }
 
+// Shows a result before its request has finished (or updates one in place) without changing its loading state.
+export function setQueryData<T>(key: string, data: T) {
+  cache.set(key, { ...(cache.get(key) ?? IDLE), data, at: Date.now() });
+  emit();
+}
+
 // Drops cached results so they load again. Takes a key prefix or a predicate.
 export function invalidate(match: string | ((key: string) => boolean)) {
   const hit = typeof match === "string" ? (k: string) => k.startsWith(match) : match;

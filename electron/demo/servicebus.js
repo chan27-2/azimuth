@@ -91,6 +91,21 @@ function message(i, kind, deadLetter) {
   return { ...base, contentType, subject, size: body.length, body: body.toString("base64") };
 }
 
+function allMessages({ ns: n, queue, topic, subscription, deadLetter }) {
+  if (n.name.includes("billing") && !demoConnections.has(n.id)) {
+    const e = new Error(`You can see ${n.name}'s counts, but you don't have permission to read its messages.`);
+    e.code = "NO_ACCESS";
+    throw e;
+  }
+  const e = estate(n.name);
+  const c = queue ? e.queues.find((q) => q.name === queue)?.counts : e.topics.find((t) => t.name === topic)?.subscriptions.find((s) => s.name === subscription)?.counts;
+  const seed = (queue ?? topic + subscription).length;
+  return {
+    auth: demoConnections.has(n.id) ? "connection" : n.name.includes("dev") ? "entra" : "sas",
+    messages: Array.from({ length: (deadLetter ? c?.deadLetter : c?.active) ?? 0 }, (_, i) => message(i, i + seed, deadLetter)),
+  };
+}
+
 const demo = {
   access: async (n) => ({
     read: true,
@@ -107,18 +122,16 @@ const demo = {
   clearConnectionString: async ({ ns: n }) => (demoConnections.delete(n.id), true),
   namespaces: async (subId) => NAMESPACES[subId] ?? [],
   entities: async (n) => estate(n.name),
-  peek: async ({ ns: n, queue, topic, subscription, deadLetter, max = 250 }) => {
-    if (n.name.includes("billing") && !demoConnections.has(n.id)) {
-      const e = new Error(`You can see ${n.name}'s counts, but you don't have permission to read its messages.`);
-      e.code = "NO_ACCESS";
-      throw e;
-    }
-    const e = estate(n.name);
-    const c = queue ? e.queues.find((q) => q.name === queue)?.counts : e.topics.find((t) => t.name === topic)?.subscriptions.find((s) => s.name === subscription)?.counts;
-    const total = Math.min(max, deadLetter ? c?.deadLetter ?? 0 : c?.active ?? 0);
-    const seed = (queue ?? topic + subscription).length;
-    return { auth: demoConnections.has(n.id) ? "connection" : n.name.includes("dev") ? "entra" : "sas", messages: Array.from({ length: total }, (_, i) => message(i, i + seed, deadLetter)) };
+  peek: async ({ max = 250, fromSequenceNumber = 0, toSequenceNumber = Infinity, ...target }) => {
+    const { auth, messages } = allMessages(target);
+    const inRange = messages.filter((m) => +m.sequenceNumber >= +fromSequenceNumber && +m.sequenceNumber < +toSequenceNumber);
+    return { auth, messages: inRange.slice(0, max), next: inRange[max]?.sequenceNumber ?? null };
+  },
+  peekTail: async (target) => {
+    const { auth, messages } = allMessages(target);
+    const tail = messages.slice(-250);
+    return { auth, messages: tail, first: messages[0]?.sequenceNumber ?? null, from: tail[0]?.sequenceNumber ?? "0" };
   },
 };
 
-export const { access, setConnectionString, clearConnectionString, namespaces, entities, peek } = demo;
+export const { access, setConnectionString, clearConnectionString, namespaces, entities, peek, peekTail } = demo;

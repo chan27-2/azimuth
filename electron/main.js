@@ -36,6 +36,7 @@ const handlers = {
   "sb.setConnectionString": sb.setConnectionString,
   "sb.clearConnectionString": sb.clearConnectionString,
   "sb.peek": sb.peek,
+  "sb.peekTail": sb.peekTail,
   "fn.apps": fn.apps,
   "fn.functions": fn.functions,
   "fn.access": fn.access,

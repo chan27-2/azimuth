@@ -24,7 +24,11 @@ export type Message = {
   deadLetterSource: string | null; applicationProperties: Record<string, unknown>; bodyType: string; size: number; body: string;
 };
 export type Auth = "entra" | "sas" | "connection";
-export type PeekResult = { auth: Auth; messages: Message[] };
+export type PeekTarget = { ns: Namespace; queue?: string; topic?: string; subscription?: string; deadLetter?: boolean };
+// next: the sequence number to carry on from, null at the end of the range.
+export type PeekResult = { auth: Auth; messages: Message[]; next: string | null };
+// first: the oldest sequence number in the queue, null when empty. from: where these messages start.
+export type PeekTail = { auth: Auth; messages: Message[]; first: string | null; from: string };
 export type Access = { read: boolean; receive: boolean; listKeys: boolean; connectionString: boolean; scope: string };
 export const canRead = (a: Access) => a.receive || a.listKeys || a.connectionString;
 
@@ -100,7 +104,8 @@ export type Api = {
     access(ns: Namespace): Promise<Access>;
     setConnectionString(arg: { ns: Namespace; connectionString: string }): Promise<boolean>;
     clearConnectionString(arg: { ns: Namespace }): Promise<boolean>;
-    peek(arg: { ns: Namespace; queue?: string; topic?: string; subscription?: string; deadLetter?: boolean; max?: number }): Promise<PeekResult>;
+    peek(arg: PeekTarget & { max?: number; fromSequenceNumber?: string; toSequenceNumber?: string }): Promise<PeekResult>;
+    peekTail(arg: PeekTarget): Promise<PeekTail>;
   };
   fn: {
     apps(subId: string): Promise<FunctionApp[]>;
