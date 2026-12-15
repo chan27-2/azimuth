@@ -55,7 +55,7 @@ function NsItem({ ns, selectedNs, selectedEntity, onSelectNs, onSelectEntity }: 
 function EntityTree({ ns, selected, onSelect }: { ns: Namespace; selected: EntityRef | null; onSelect: (e: EntityRef) => void }) {
   const q = useQuery<Entities>(`ent:${ns.id}`, () => api.sb.entities(ns));
   if (q.loading && !q.data) return <TreeIndent><TreeNote><Spinner className="size-3" /> Loading</TreeNote></TreeIndent>;
-  if (q.error) return <TreeIndent><TreeNote tone="bad">{q.error}</TreeNote></TreeIndent>;
+  if (q.error && !q.data) return <TreeIndent><TreeNote tone="bad">{q.error}</TreeNote></TreeIndent>;
   if (!q.data) return null;
   const isSel = (r: EntityRef) =>
     selected?.ns.id === ns.id &&

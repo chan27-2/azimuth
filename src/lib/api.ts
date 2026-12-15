@@ -15,7 +15,7 @@ const call = (name: string) => async (arg?: unknown) => {
 
 const channels = {
   core: ["account", "subscriptions", "addAccount", "cancelAddAccount"],
-  sb: ["namespaces", "entities", "access", "setConnectionString", "clearConnectionString", "peek"],
+  sb: ["namespaces", "entities", "access", "setConnectionString", "clearConnectionString", "peek", "peekTail"],
   fn: ["apps", "functions", "access", "insights", "stats", "invocations", "findInvocation", "run", "cancelRun"],
   ai: ["components", "overview", "requests", "logs", "trace", "traceAcross", "findTrace", "query"],
 } as const;

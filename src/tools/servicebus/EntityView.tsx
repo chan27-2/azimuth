@@ -1,12 +1,12 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../lib/api";
 import { AnimatePresence, motion } from "motion/react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Box, GitCompare, Inbox, KeyRound, Layers, Lock, Network, RefreshCw, ShieldCheck, Skull, X } from "lucide-react";
-import { canRead, type Access, type Auth, type Entities, type EntityRef, type Message, type Sub } from "../../types";
-import { fetchQuery, useQuery, peekCache } from "../../lib/query";
+import { canRead, type Access, type Entities, type EntityRef, type PeekTarget, type Sub } from "../../types";
+import { fetchQuery, useQuery, peekCache, setQueryData } from "../../lib/query";
 import { AccessPanel } from "./AccessPanel";
-import { b64ToBytes, detect, type Detection } from "./detect";
+import { loadAll, loadNew, MAX_MESSAGES, toItems, type Item, type Peeked } from "./load";
 import { ago, cn, envOf, fmtTime } from "../../lib/util";
 import { AnimatedNumber, Breadcrumbs, Button, Chip, Empty, EnvBadge, Field, Header, NoDrag, Select, Spinner, Tabs, Tip } from "../../ui/ui";
 import { useNav } from "../../shell/nav";
@@ -14,20 +14,23 @@ import { ResizablePane, sortRows } from "../../ui/resize";
 import { store, stored } from "../../lib/storage";
 
 type MsgOrder = "queue" | "newest" | "largest" | "deliveries";
-const time = (it: Item) => (it.msg.enqueuedTime ? new Date(it.msg.enqueuedTime).getTime() || 0 : 0);
+// ISO timestamps sort as text, which matters with tens of thousands of messages.
+const timeCmp = (a: Item, b: Item) => { const x = a.msg.enqueuedTime ?? "", y = b.msg.enqueuedTime ?? ""; return x < y ? -1 : x > y ? 1 : 0; };
 // Sequence numbers are 64-bit, so they arrive as strings.
 const seqCmp = (a: Item, b: Item) => a.msg.sequenceNumber.length - b.msg.sequenceNumber.length || (a.msg.sequenceNumber < b.msg.sequenceNumber ? -1 : a.msg.sequenceNumber > b.msg.sequenceNumber ? 1 : 0);
 import * as G from "../../lib/glossary";
 import { mod, modClick } from "../../lib/platform";
 import { MessageDetail } from "./MessageDetail";
 
-export type Item = { msg: Message; det: Detection };
-type Peeked = { auth: Auth; items: Item[]; at: number };
+export type { Item };
+const COUNTS_FRESH_MS = 10_000;
+const CHECK_NEW_MS = 10_000;
 
 const refKey = (r: EntityRef) => (r.kind === "queue" ? `${r.ns.id}|q|${r.queue}` : `${r.ns.id}|s|${r.topic}|${r.subscription}`);
 
 export function EntityView({ entity, onBack }: { entity: EntityRef; onBack: () => void }) {
-  const ents = peekCache<Entities>(`ent:${entity.ns.id}`);
+  const entities = useQuery<Entities>(`ent:${entity.ns.id}`, () => api.sb.entities(entity.ns));
+  const ents = entities.data;
   const { go } = useNav();
   const counts = useMemo(() => {
     if (!ents) return null;
@@ -37,22 +40,56 @@ export function EntityView({ entity, onBack }: { entity: EntityRef; onBack: () =
 
   const [dlq, setDlq] = useState<boolean>(entity.dlq ?? (!!counts && counts.active === 0 && counts.deadLetter > 0));
   const [max, setMax] = useState(250);
+  const [order, setOrder] = useState<MsgOrder>(() => stored("sb.order", "queue"));
+  // Peeking starts at the oldest message, so any other order is only right once every message is loaded.
+  const all = order !== "queue";
   const accessKey = `access:${entity.ns.id}`;
   const access = useQuery<Access>(accessKey, () => api.sb.access(entity.ns));
   const refreshAccess = () => fetchQuery(accessKey, () => api.sb.access(entity.ns), true);
   // Don't peek until we know we're allowed to; if the permission check itself fails, try anyway.
   const allowed = access.data ? canRead(access.data) : !!access.error;
-  const key = allowed ? `peek:${refKey(entity)}|${dlq ? "dlq" : "active"}|${max}|${access.data?.connectionString ? "cs" : "id"}` : null;
+  const key = allowed ? `peek:${refKey(entity)}|${dlq ? "dlq" : "active"}|${all ? "all" : max}|${access.data?.connectionString ? "cs" : "id"}` : null;
+  const target: PeekTarget = {
+    ns: entity.ns,
+    ...(entity.kind === "queue" ? { queue: entity.queue } : { topic: entity.topic, subscription: entity.subscription }),
+    deadLetter: dlq,
+  };
+  // Counts load separately from messages, so refresh them with each peek or the two drift apart. Skip it
+  // when they're seconds old: one refresh reloads the whole namespace.
+  const refreshCounts = () => {
+    if (!entities.loading && entities.at && Date.now() - entities.at > COUNTS_FRESH_MS) void entities.reload();
+  };
   const q = useQuery<Peeked>(key, async () => {
-    const r = await api.sb.peek({
-      ns: entity.ns,
-      ...(entity.kind === "queue" ? { queue: entity.queue } : { topic: entity.topic, subscription: entity.subscription }),
-      deadLetter: dlq,
-      max,
-    });
-    const items = await Promise.all(r.messages.map(async (msg) => ({ msg, det: await detect(b64ToBytes(msg.body), msg.contentType) })));
-    return { auth: r.auth, items, at: Date.now() };
+    refreshCounts();
+    if (all) return loadAll(target, peekCache<Peeked>(key!), (p) => setQueryData(key!, p));
+    const r = await api.sb.peek({ ...target, max });
+    return { auth: r.auth, items: await toItems(r.messages) };
   });
+
+  // Keep the newest messages current while they're on screen.
+  const checkNew = useRef(async () => {});
+  checkNew.current = async () => {
+    const current = q.data;
+    if (!key || !current || q.loading || document.hidden) return;
+    const next = await loadNew(target, current).catch(() => null); // a missed check is retried on the next one
+    if (!next || peekCache<Peeked>(key) !== current) return; // a reload got there first
+    const newest = (p: Peeked) => p.items[p.items.length - 1]?.msg.sequenceNumber;
+    if (next.items.length !== current.items.length || newest(next) !== newest(current)) {
+      setQueryData(key, next);
+      refreshCounts();
+    }
+  };
+  const ready = all && !!q.data && !q.loading;
+  useEffect(() => {
+    if (!ready) return;
+    let timer: ReturnType<typeof setTimeout>;
+    let stopped = false;
+    const tick = async () => { await checkNew.current(); if (!stopped) timer = setTimeout(tick, CHECK_NEW_MS); };
+    // Reopened from cache: catch up now rather than in ten seconds.
+    timer = setTimeout(tick, q.at && Date.now() - q.at > CHECK_NEW_MS ? 0 : CHECK_NEW_MS);
+    return () => { stopped = true; clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, key]);
 
   const [filter, setFilter] = useState("");
   const [reason, setReason] = useState<string | null>(null);
@@ -68,7 +105,6 @@ export function EntityView({ entity, onBack }: { entity: EntityRef; onBack: () =
     return [...m.entries()].sort((a, b) => b[1] - a[1]);
   }, [items]);
 
-  const [order, setOrder] = useState<MsgOrder>(() => stored("sb.order", "queue"));
   const filtered = useMemo(() => {
     const f = filter.trim().toLowerCase();
     const kept = items.filter((it) => {
@@ -94,7 +130,7 @@ export function EntityView({ entity, onBack }: { entity: EntityRef; onBack: () =
     // Peek returns messages in queue order. Enqueued time can disagree with it: a dead-lettered message
     // keeps the time it was first enqueued, not when it was dead-lettered.
     if (order === "queue") return kept;
-    if (order === "newest") return [...kept].sort((a, b) => time(b) - time(a) || seqCmp(b, a));
+    if (order === "newest") return [...kept].sort((a, b) => timeCmp(b, a) || seqCmp(b, a));
     if (order === "largest") return sortRows(kept, { key: "s", dir: "desc" }, (it) => it.msg.size);
     return sortRows(kept, { key: "d", dir: "desc" }, (it) => it.msg.deliveryCount);
   }, [items, filter, reason, range, order]);
@@ -144,8 +180,8 @@ export function EntityView({ entity, onBack }: { entity: EntityRef; onBack: () =
               { value: "dlq", label: <Tip content={G.ui.dlqTab} side="bottom"><span className="flex items-center gap-1.5">Dead-letter {counts && <span className={cn("tabular", counts.deadLetter ? "text-bad" : "text-fg-3")}><AnimatedNumber value={counts.deadLetter} /></span>}</span></Tip> },
             ]}
           />
-          <Tip content={G.ui.peekSize} side="bottom"><Select label="Peek size" value={max} onChange={setMax} options={[50, 250, 1000, 5000].map((n) => ({ value: n, label: `${n.toLocaleString()} messages` }))} /></Tip>
-          <Tip content={G.ui.peek} side="bottom"><Button onClick={q.reload}>{q.loading ? <Spinner className="size-3" /> : <RefreshCw />} Peek</Button></Tip>
+          {!all && <Tip content={G.ui.peekSize} side="bottom"><Select label="Peek size" value={max} onChange={setMax} options={[50, 250, 1000, 5000].map((n) => ({ value: n, label: `${n.toLocaleString()} messages` }))} /></Tip>}
+          <Tip content={G.ui.peek} side="bottom"><Button onClick={q.reload} disabled={all && q.loading}>{q.loading ? <Spinner className="size-3" /> : <RefreshCw />} Peek</Button></Tip>
         </NoDrag>
       </Header>
 
@@ -179,8 +215,8 @@ export function EntityView({ entity, onBack }: { entity: EntityRef; onBack: () =
           </div>
           <div className="flex h-9 shrink-0 items-center justify-between gap-3 whitespace-nowrap border-b border-line px-3 text-[12px] text-fg-3">
             <span className="flex shrink-0 items-center gap-2">
-              <span className="tabular">{q.data ? `${filtered.length} of ${items.length} peeked` : "—"}</span>
-              {items.length > 1 && (
+              <span className="tabular">{all && q.loading && q.data ? `Loading all · ${items.length.toLocaleString()}${total ? ` of ${Math.max(total, items.length).toLocaleString()}` : ""}` : q.data ? `${filtered.length.toLocaleString()} of ${items.length.toLocaleString()} peeked` : "—"}</span>
+              {(items.length > 1 || all) && (
                 <Select<MsgOrder> value={order} onChange={(o) => { setOrder(o); store("sb.order", o); }} label="Sort messages" align="start"
                   options={[{ value: "queue", label: "Queue order" }, { value: "newest", label: "Newest first" }, { value: "largest", label: "Largest first" }, { value: "deliveries", label: "Most deliveries" }]} />
               )}
@@ -192,9 +228,14 @@ export function EntityView({ entity, onBack }: { entity: EntityRef; onBack: () =
             )}
             {!compare && items.length > 1 && <Tip content={G.ui.compare} side="bottom" className="min-w-0"><span className="block cursor-help truncate">{modClick} a row to compare</span></Tip>}
           </div>
-          {q.data && total != null && items.length >= max && total > items.length && (
+          {all && q.data?.partial && !q.loading && !q.error && (
             <div className="border-b border-warn/20 bg-warn/[0.06] px-3 py-1.5 text-[11.5px] leading-snug text-warn">
-              Showing the first {items.length.toLocaleString()} of {total.toLocaleString()} in queue order, so newer messages aren't here. Raise Peek size to see more.
+              This queue is too big to load in full (the limit is {MAX_MESSAGES.toLocaleString()} messages or 256 MB), so only the newest {items.length.toLocaleString()} are here.
+            </div>
+          )}
+          {!all && q.data && total != null && items.length >= max && total > items.length && (
+            <div className="border-b border-warn/20 bg-warn/[0.06] px-3 py-1.5 text-[11.5px] leading-snug text-warn">
+              Showing the first {items.length.toLocaleString()} of {total.toLocaleString()} in queue order, so newer messages aren't here. Sort by Newest first to load everything.
             </div>
           )}
           {q.loading && !q.data ? (
