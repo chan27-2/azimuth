@@ -4,14 +4,15 @@
 import { createContext, useContext } from "react";
 import type { Component, EntityRef, FunctionApp, Namespace, Sub } from "../types";
 
-export type ToolId = "sb" | "fn" | "ai";
+export type ToolId = "sb" | "fn" | "ai" | "cost";
 export type TraceTarget = { operationId: string; at?: string; subIds?: string[] };
 export type Place =
   | { tool: "home" }
   | { tool: "sb"; ns?: Namespace; entity?: EntityRef }
   | { tool: "fn"; app?: FunctionApp; fn?: string }
-  | { tool: "ai"; component?: Component; trace?: TraceTarget; tab?: InsightsTab; op?: string; logSearch?: string };
-export type InsightsTab = "overview" | "requests" | "logs" | "query";
+  | { tool: "ai"; component?: Component; trace?: TraceTarget; tab?: InsightsTab; op?: string; logSearch?: string }
+  | { tool: "cost"; all?: true; sub?: { id: string; name: string }; rg?: string; day?: string };
+export type InsightsTab = "overview" | "requests" | "logs" | "query" | "usage";
 
 // go() pushes onto the back/forward history, like a browser. back() and forward() walk it.
 export type Nav = {
@@ -31,5 +32,8 @@ export function describe(p: Place): { key: string; label: string; hint: string }
   if (p.tool === "fn" && p.app && p.fn) return { key: `fn|${p.app.id}|${p.fn}`, label: p.fn, hint: p.app.name };
   if (p.tool === "fn" && p.app) return { key: `fn|${p.app.id}`, label: p.app.name, hint: "Function app" };
   if (p.tool === "ai" && p.component) return { key: `ai|${p.component.id}`, label: p.component.name, hint: "Application Insights" };
+  if (p.tool === "cost" && p.sub && p.rg) return { key: `cost|${p.sub.id}|${p.rg.toLowerCase()}`, label: p.rg, hint: `Costs · ${p.sub.name}` };
+  if (p.tool === "cost" && p.sub) return { key: `cost|${p.sub.id}`, label: p.sub.name, hint: "Costs · whole subscription" };
+  if (p.tool === "cost" && p.all) return { key: "cost|all", label: "All subscriptions", hint: "Costs" };
   return null;
 }

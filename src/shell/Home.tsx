@@ -25,7 +25,7 @@ export function Home({ recent, ready }: { recent: Recent[]; ready: boolean }) {
             {ready ? `${subs.length} subscription${subs.length === 1 ? "" : "s"} across ${accounts} account${accounts === 1 ? "" : "s"}, through your az CLI login.` : "Connecting through your az CLI login…"}
           </p>
 
-          <div className="mt-8 grid grid-cols-3 gap-3">
+          <div className="mt-8 grid grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-3">
             {TOOLS.map((t, i) => (
               <motion.button
                 key={t.id}

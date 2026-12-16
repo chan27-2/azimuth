@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { Radar, RefreshCw, SearchX } from "lucide-react";
 import type { Component, Overview } from "../../types";
 import { api } from "../../lib/api";
-import { invalidate, useQuery } from "../../lib/query";
+import { invalidate, useFetching, useQuery } from "../../lib/query";
 import { envOf, fmtTime } from "../../lib/util";
 import * as G from "../../lib/glossary";
 import { Breadcrumbs, Button, Empty, EnvBadge, Header, NoDrag, Select, Spinner, Tabs, Tip } from "../../ui/ui";
@@ -15,6 +15,7 @@ import { OverviewTab } from "./OverviewTab";
 import { RequestsTab } from "./RequestsTab";
 import { LogsTab } from "./LogsTab";
 import { QueryTab } from "./QueryTab";
+import { UsageTab } from "./UsageTab";
 
 export function InsightsView({ place }: { place: Extract<Place, { tool: "ai" }> }) {
   if (place.component) return <ComponentView key={place.component.id} place={place as Extract<Place, { tool: "ai" }> & { component: Component }} />;
@@ -45,7 +46,9 @@ function ComponentView({ place }: { place: Extract<Place, { tool: "ai" }> & { co
   const env = envOf(component.name);
   // Roles come from the unfiltered overview, so the list doesn't shrink to the selected role.
   const roles = useQuery<Overview>(`aiov:${component.id}|${range}|`, () => api.ai.overview({ component, range, role: null }));
-  const refresh = () => invalidate((k) => k.startsWith("ai") && !k.startsWith("aicomp:") && k.includes(component.id));
+  const mine = (k: string) => k.startsWith("ai") && !k.startsWith("aicomp:") && k.includes(component.id);
+  const refresh = () => invalidate(mine);
+  const refreshing = useFetching(mine);
 
   return (
     <div className="relative flex h-full flex-col">
@@ -65,11 +68,11 @@ function ComponentView({ place }: { place: Extract<Place, { tool: "ai" }> & { co
             </Tip>
           )}
           <RangeSelect value={range} onChange={setRange} retentionDays={component.retentionDays} />
-          <Tip content="Run the queries again" side="bottom"><Button variant="ghost" size="icon" aria-label="Refresh" onClick={refresh}><RefreshCw /></Button></Tip>
+          <Tip content="Run the queries again" side="bottom"><Button variant="ghost" size="icon" aria-label="Refresh" onClick={refresh} disabled={refreshing}>{refreshing ? <Spinner /> : <RefreshCw />}</Button></Tip>
         </NoDrag>
       </Header>
       <div className="flex h-12 shrink-0 items-center gap-3 border-b border-line px-5">
-        <Tabs id="ai-tab" value={tab} onChange={setTab} items={[{ value: "overview", label: "Overview" }, { value: "requests", label: "Requests" }, { value: "logs", label: "Logs" }, { value: "query", label: "Query" }]} />
+        <Tabs id="ai-tab" value={tab} onChange={setTab} items={[{ value: "overview", label: "Overview" }, { value: "requests", label: "Requests" }, { value: "logs", label: "Logs" }, { value: "query", label: "Query" }, { value: "usage", label: "Usage" }]} />
         {component.samplingPercentage != null && component.samplingPercentage < 100 && (
           <Tip content={{ title: `Sampling at ${component.samplingPercentage}%`, body: G.ai.sampling }}><span className="cursor-help text-[12px] text-warn">Sampled {component.samplingPercentage}%</span></Tip>
         )}
@@ -84,6 +87,7 @@ function ComponentView({ place }: { place: Extract<Place, { tool: "ai" }> & { co
         )}
         {tab === "requests" && <RequestsTab component={component} range={range} role={role} name={opFilter} onClearName={() => go({ tool: "ai", component, tab: "requests" })} onOpen={(r) => setTrace({ operationId: r.operation_Id, at: r.timestamp })} />}
         {tab === "logs" && <LogsTab key={logSearch ?? ""} component={component} range={range} role={role} initialSearch={logSearch} onOpen={(l) => setTrace({ operationId: l.operation_Id, at: l.timestamp })} />}
+        {tab === "usage" && <UsageTab component={component} />}
         {tab === "query" && <QueryTab component={component} range={range} onOpenTrace={(operationId, at) => setTrace({ operationId, at })} />}
       </div>
       <AnimatePresence>

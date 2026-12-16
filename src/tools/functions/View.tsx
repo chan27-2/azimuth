@@ -101,7 +101,7 @@ function LinkInfo({ app, link, loading, onChoose, error }: { app: FunctionApp; l
         <span className="text-warn">{error ?? "No Application Insights found"}</span>
       )}
       {onChoose && comps.data && (
-        <Select<string>
+        <Select<string> size="sm"
           value={link?.via === "manual" ? link.component.id : ""}
           onChange={(id) => onChoose(comps.data!.find((c) => c.id === id) ?? null)}
           label="Choose Application Insights resource"
@@ -246,10 +246,10 @@ function FunctionPage(p: Common & { f: Fn }) {
         ) : (
           <div className="flex min-h-0 flex-1">
             <ResizablePane id="fn.invocations" initial={320} min={220} max={640} className="flex flex-col border-r border-line">
-              <div className="flex h-10 shrink-0 items-center justify-between border-b border-line px-4 text-[12px] text-fg-3">
-                <Tip content={G.fn.invocation}><span>{inv.loading ? "Loading…" : `${list.length}${list.length >= 300 ? "+" : ""} invocations`}</span></Tip>
-                <span className="flex items-center gap-1">
-                  <Select<InvOrder> value={order} onChange={(o) => { setOrder(o); store("fn.invorder", o); }} label="Sort invocations" options={[{ value: "newest", label: "Newest" }, { value: "oldest", label: "Oldest" }, { value: "slowest", label: "Slowest" }, { value: "failed", label: "Failed first" }]} />
+              <div className="flex h-10 shrink-0 items-center gap-2 whitespace-nowrap border-b border-line pl-3 pr-1.5 text-[12px] text-fg-3">
+                <Tip content={G.fn.invocation}><span className="min-w-0 truncate tabular">{inv.loading ? "Loading…" : `${list.length}${list.length >= 300 ? "+" : ""} invocations`}</span></Tip>
+                <span className="ml-auto flex shrink-0 items-center gap-2">
+                  <Select<InvOrder> size="sm" value={order} onChange={(o) => { setOrder(o); store("fn.invorder", o); }} label="Sort invocations" options={[{ value: "newest", label: "Newest" }, { value: "oldest", label: "Oldest" }, { value: "slowest", label: "Slowest" }, { value: "failed", label: "Failed first" }]} />
                   <Switch checked={failedOnly} onChange={(x) => { setFailedOnly(x); setSelected(null); }} label="Failed" />
                 </span>
               </div>

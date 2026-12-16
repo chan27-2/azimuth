@@ -1,6 +1,6 @@
 import { app, BrowserWindow, ipcMain, shell, nativeTheme } from "electron";
 import path from "node:path";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const NAME = "Azimuth";
@@ -18,10 +18,10 @@ process.env.PATH = ["/opt/homebrew/bin", "/usr/local/bin", process.env.PATH].joi
 
 // AZIMUTH_DEMO=1 swaps every Azure call for fictional data (see electron/demo/).
 const demo = !!process.env.AZIMUTH_DEMO;
-const [core, sb, fn, ai] = await Promise.all(
+const [core, sb, fn, ai, cost] = await Promise.all(
   demo
-    ? ["core", "servicebus", "functions", "insights"].map((m) => import(`./demo/${m}.js`))
-    : ["./core.js", "./servicebus.js", "./functions.js", "./insights.js"].map((m) => import(m)),
+    ? ["core", "servicebus", "functions", "insights", "costs"].map((m) => import(`./demo/${m}.js`))
+    : ["./core.js", "./servicebus.js", "./functions.js", "./insights.js", "./costs.js"].map((m) => import(m)),
 );
 
 // Every IPC channel the window can call, as "tool.method". Nothing else is reachable from the renderer.
@@ -54,6 +54,10 @@ const handlers = {
   "ai.traceAcross": ai.traceAcross,
   "ai.findTrace": ai.findTrace,
   "ai.query": ai.query,
+  "ai.usage": ai.usage,
+  "cost.resourceGroups": cost.resourceGroups,
+  "cost.scope": cost.scope,
+  "cost.summary": cost.summary,
 };
 for (const [name, handler] of Object.entries(handlers)) {
   ipcMain.handle(name, async (_e, arg) => {
@@ -112,6 +116,31 @@ function createWindow() {
     if (cmd === "browser-backward") win.webContents.send("nav", "back");
     if (cmd === "browser-forward") win.webContents.send("nav", "forward");
   });
+  // Zoom: ⌘+ / ⌘− / ⌘0 (Ctrl on Windows and Linux), in browser-like steps, remembered between launches.
+  // Handled here so the page can show the level; the renderer gets every change.
+  const zoomFile = path.join(app.getPath("userData"), "zoom.json");
+  const STEPS = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
+  let zoom = 1;
+  try { zoom = Number(JSON.parse(readFileSync(zoomFile, "utf8")).factor) || 1; } catch { /* first launch */ }
+  const setZoom = (z) => {
+    zoom = Math.min(2, Math.max(0.5, Math.round(z * 100) / 100));
+    win.webContents.setZoomFactor(zoom);
+    win.webContents.send("zoom", zoom);
+    try { writeFileSync(zoomFile, JSON.stringify({ factor: zoom })); } catch { /* read-only profile */ }
+  };
+  win.webContents.on("did-finish-load", () => { win.webContents.setZoomFactor(zoom); win.webContents.send("zoom", zoom); });
+  win.webContents.on("before-input-event", (e, input) => {
+    if (input.type !== "keyDown" || !(process.platform === "darwin" ? input.meta : input.control) || input.alt) return;
+    const k = input.key;
+    if (k === "=" || k === "+") { e.preventDefault(); setZoom(STEPS.find((s) => s > zoom + 0.001) ?? 2); }
+    else if (k === "-" || k === "_") { e.preventDefault(); setZoom([...STEPS].reverse().find((s) => s < zoom - 0.001) ?? 0.5); }
+    else if (k === "0" && input.shift) { e.preventDefault(); setZoom(1); }
+  });
+  ipcMain.removeHandler("zoom.set");
+  ipcMain.handle("zoom.set", (_e, z) => setZoom(Number(z) || 1));
+  // Cost Management rate-limit waits, so the Costs header can say what it's waiting for.
+  const offCost = cost.onStatus?.((s) => !win.isDestroyed() && win.webContents.send("cost-status", s));
+  win.on("closed", () => offCost?.());
   if (process.env.VITE_DEV) win.loadURL("http://localhost:5199");
   else win.loadFile(path.join(__dirname, "../dist/index.html"));
 }

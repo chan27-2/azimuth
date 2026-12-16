@@ -89,7 +89,64 @@ export type TraceItem = {
 };
 export type Trace = { operationId: string; items: TraceItem[] };
 export type FoundTrace = { operationId: string; searched: number; failed: number; hits: { component: Component; n: number; firstSeen: string; roles: string[] }[] };
+// Ingestion for one Application Insights resource: volume, the caps that apply, and when collection stopped.
+export type AiUsage = {
+  component: { retentionDays: number | null; sampling: number | null; ingestionMode: string | null; workspaceId: string | null };
+  classicCap: { capGb: number | null; resetHourUtc: number; warningPct: number | null } | null;
+  workspace: { id: string; name: string; sku: string | null; retentionDays: number | null; capGb: number | null; status: string | null; nextReset: string | null } | null;
+  daily: { day: string; itemType: string; GB: number; n: number; lastSeen: string }[];
+  hourly: { at: string; GB: number }[];
+  roles: { role: string; itemType: string; GB: number }[];
+  wsDaily: { day: string; GB: number }[] | null;
+  sinceReset: { from: string; GB: number } | null; // workspace volume since the cap last reset
+  wsTables: { table: string; GB: number }[] | null;
+  wsResources: { resourceId: string; GB: number }[] | null;
+  capEvents: { at: string; level: string; detail: string; kind: "stopped" | "started" | "other" }[] | null;
+  errors: string[];
+};
 export type QueryResult = { columns: { name: string; type: string }[]; rows: unknown[][]; truncated: boolean; ms: number };
+
+// ─── Costs ────────────────────────────────────────────────────────────────────
+export type ResourceGroup = { id: string; name: string; location: string; subscriptionId: string };
+// One resource from Resource Graph with the properties the savings rules read. Ids and types are lowercase.
+export type InventoryItem = {
+  id: string; name: string; type: string; kind: string; location: string; resourceGroup: string; tags: Record<string, string>;
+  skuName: string; skuTier: string; skuCapacity: number | null; managedBy: string; diskState: string; diskSizeGB: number | null;
+  ipConfig: string; natGateway: string; sites: number | null; vmSize: string; power: string; sampling: number | null;
+  retention: number | null; dailyCapGb: number | null; psku: string; accessTier: string; created: string; serverless: boolean;
+  // AKS only: node pools and the resource group their VMs are billed in.
+  pools: { name: string; mode: string; vmSize: string; autoscale: boolean; min: number | null; max: number | null; count: number | null }[] | null;
+  nodeRg: string | null;
+  // Auto-shutdown schedules (microsoft.devtestlab/schedules): the VM they target, Enabled/Disabled, and "1900".
+  schedTarget: string; schedStatus: string; schedTime: string;
+};
+export type AdvisorRec = {
+  id: string; problem: string; solution: string; resourceId: string; impactedField: string; impactedValue: string; impact: string;
+  annualSavings: number | null; currency: string | null; term: string | null;
+  // Reservation and savings-plan advice: what to buy, where, and how many days of usage Advisor looked at.
+  sku?: string | null; region?: string | null; lookback?: number | null;
+};
+// Raw cost data for a subscription or resource group. Every daily array lines up with `days` (UTC dates,
+// oldest first, today last). Items are resource ids in a resource group, resource group names in a subscription.
+export type CostRaw = {
+  subId: string; rg: string | null; months: number; currency: string; today: string; days: string[];
+  items: { key: string; daily: number[] }[];
+  meters: { category: string; meter: string; daily: number[] }[]; meterFrom: number;
+  usage: { resourceId: string; meter: string; cost: number; quantity: number }[];
+  inventory: InventoryItem[]; advisor: AdvisorRec[];
+  // Billing currency per US dollar, from the bill itself (Cost Management's CostUSD), when the agreement has it.
+  usdRate?: number | null;
+  traffic: { source: "rg" | "subscription"; components: string[]; daily: (number | null)[] } | null;
+  warnings: string[]; fetchedAt: string;
+};
+
+// One subscription, briefly: daily cost per resource group and per service, and Advisor's cost advice.
+export type CostSummary = {
+  subId: string; months: number; currency: string; today: string; days: string[];
+  groups: { key: string; daily: number[] }[];
+  services: { name: string; daily: number[] }[]; serviceFrom: number;
+  advisor: AdvisorRec[]; usdRate?: number | null; warnings: string[]; fetchedAt: string;
+};
 
 export type Api = {
   core: {
@@ -127,5 +184,11 @@ export type Api = {
     traceAcross(arg: { components: Component[]; operationId: string; at?: string }): Promise<Trace>;
     findTrace(arg: { subIds: string[]; operationId: string; at?: string }): Promise<FoundTrace>;
     query(arg: { component: Component; kql: string; range: Range }): Promise<QueryResult>;
+    usage(arg: { component: Component }): Promise<AiUsage>;
+  };
+  cost: {
+    resourceGroups(subId: string): Promise<ResourceGroup[]>;
+    scope(arg: { subId: string; rg?: string | null; months?: number; force?: boolean }): Promise<CostRaw>;
+    summary(arg: { subId: string; months?: number; force?: boolean }): Promise<CostSummary>;
   };
 };

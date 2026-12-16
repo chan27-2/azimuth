@@ -1,11 +1,12 @@
 // Sidebar tree used by every tool: accounts → subscriptions → resources → children.
 // A tool supplies how to load a subscription's resources and how to draw one; grouping, loading,
 // errors and the "subscription no longer exists" state are handled here once.
-import { useState, type ReactNode } from "react";
+import { useState, useSyncExternalStore, type ReactNode } from "react";
+import { store, stored } from "../lib/storage";
 import { AnimatePresence, motion } from "motion/react";
 import { ChevronRight, CircleSlash } from "lucide-react";
 import type { Sub } from "../types";
-import { useQuery } from "../lib/query";
+import { useCached, useQuery } from "../lib/query";
 import { cn } from "../lib/util";
 import * as G from "../lib/glossary";
 import { Spinner, Tip } from "./ui";
@@ -63,19 +64,40 @@ function AccountSection({ user, owned, children }: { user: string; owned: Sub[];
   );
 }
 
-// One subscription's resources of one kind. Hidden when the subscription has none.
+// ─── Which subscriptions are expanded ─────────────────────────────────────────
+// Subscriptions start collapsed and load nothing until opened, like folders in an editor. The open set is
+// remembered per tool (ids are the subscription's query key, e.g. "ns:<sub>") and shared with the sidebar's
+// collapse-all and expand-all buttons.
+const OPEN_KEY = "tree.open";
+let openIds = new Set<string>(stored<string[]>(OPEN_KEY, []));
+const treeListeners = new Set<() => void>();
+const subscribeTree = (l: () => void) => (treeListeners.add(l), () => treeListeners.delete(l));
+function commitTree(next: Set<string>) {
+  openIds = next;
+  store(OPEN_KEY, [...next]);
+  treeListeners.forEach((l) => l());
+}
+export function useTreeOpen(id: string): [boolean, () => void] {
+  const open = useSyncExternalStore(subscribeTree, () => openIds.has(id));
+  return [open, () => { const n = new Set(openIds); if (n.has(id)) n.delete(id); else n.add(id); commitTree(n); }];
+}
+export function expandAll(ids: string[]) { commitTree(new Set([...openIds, ...ids])); }
+export function collapseAll(prefix: string) { commitTree(new Set([...openIds].filter((id) => !id.startsWith(prefix)))); }
+
+// One subscription's resources of one kind. Loads when expanded; hidden once loaded if it has none.
 export function SubGroup<T extends { id: string; name: string }>({ sub, queryKey, load, children }: {
   sub: Sub; queryKey: string; load: () => Promise<T[]>; children: (item: T) => ReactNode;
 }) {
-  const [open, setOpen] = useState(true);
-  const q = useQuery<T[]>(queryKey, load);
+  const [open, toggle] = useTreeOpen(queryKey);
+  const q = useQuery<T[]>(open ? queryKey : null, load);
+  const cached = useCached<T[]>(queryKey); // a count for collapsed groups that loaded earlier
   if (q.data && !q.data.length) return null;
   return (
     <div className="mt-4 first:mt-3">
-      <button onClick={() => setOpen(!open)} className="flex h-6 w-full items-center gap-1.5 rounded-md px-2 text-[11px] font-medium text-fg-3 transition-colors duration-150 hover:text-fg-2">
+      <button onClick={toggle} aria-expanded={open} className="flex h-6 w-full items-center gap-1.5 rounded-md px-2 text-[11px] font-medium text-fg-3 transition-colors duration-150 hover:text-fg-2">
         <Chevron open={open} />
         <span className="truncate">{sub.name}</span>
-        <span className="ml-auto tabular">{q.loading ? <Spinner className="size-3" /> : q.data?.length}</span>
+        <span className="ml-auto tabular">{open && q.loading ? <Spinner className="size-3" /> : (q.data ?? cached)?.length}</span>
       </button>
       {q.errorInfo?.code === "SUBSCRIPTION_NOT_FOUND" ? (
         <Tip content={{ title: "Subscription not found", body: q.error }} side="right" block>

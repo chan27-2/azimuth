@@ -213,20 +213,23 @@ export function EntityView({ entity, onBack }: { entity: EntityRef; onBack: () =
               </div>
             )}
           </div>
-          <div className="flex h-9 shrink-0 items-center justify-between gap-3 whitespace-nowrap border-b border-line px-3 text-[12px] text-fg-3">
-            <span className="flex shrink-0 items-center gap-2">
-              <span className="tabular">{all && q.loading && q.data ? `Loading all · ${items.length.toLocaleString()}${total ? ` of ${Math.max(total, items.length).toLocaleString()}` : ""}` : q.data ? `${filtered.length.toLocaleString()} of ${items.length.toLocaleString()} peeked` : "—"}</span>
+          <div className="flex h-10 shrink-0 items-center gap-2 whitespace-nowrap border-b border-line pl-3 pr-1.5 text-[12px] text-fg-3">
+            <span className="min-w-0 truncate tabular">{all && q.loading && q.data ? `Loading all · ${items.length.toLocaleString()}${total ? ` of ${Math.max(total, items.length).toLocaleString()}` : ""}` : q.data ? `${filtered.length.toLocaleString()} of ${items.length.toLocaleString()} peeked` : "—"}</span>
+            <span className="ml-auto flex shrink-0 items-center gap-0.5">
+              {compare ? (
+                <Button variant="ghost" size="sm" onClick={() => setCompare(null)} className="px-2 text-accent hover:text-accent">
+                  <GitCompare /> #{compare} <X />
+                </Button>
+              ) : items.length > 1 && (
+                <Tip content={G.ui.compare} side="bottom">
+                  <span className="flex size-7 cursor-help items-center justify-center rounded-md hover:bg-bg-2 hover:text-fg-2" aria-label={`${modClick} a row to compare`}><GitCompare className="size-3.5" /></span>
+                </Tip>
+              )}
               {(items.length > 1 || all) && (
-                <Select<MsgOrder> value={order} onChange={(o) => { setOrder(o); store("sb.order", o); }} label="Sort messages" align="start"
+                <Select<MsgOrder> size="sm" value={order} onChange={(o) => { setOrder(o); store("sb.order", o); }} label="Sort messages"
                   options={[{ value: "queue", label: "Queue order" }, { value: "newest", label: "Newest first" }, { value: "largest", label: "Largest first" }, { value: "deliveries", label: "Most deliveries" }]} />
               )}
             </span>
-            {compare && (
-              <Button variant="ghost" size="sm" onClick={() => setCompare(null)} className="-mr-1.5 text-accent hover:text-accent">
-                <GitCompare /> Comparing #{compare} <X />
-              </Button>
-            )}
-            {!compare && items.length > 1 && <Tip content={G.ui.compare} side="bottom" className="min-w-0"><span className="block cursor-help truncate">{modClick} a row to compare</span></Tip>}
           </div>
           {all && q.data?.partial && !q.loading && !q.error && (
             <div className="border-b border-warn/20 bg-warn/[0.06] px-3 py-1.5 text-[11.5px] leading-snug text-warn">

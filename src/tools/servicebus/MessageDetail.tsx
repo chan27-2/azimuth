@@ -254,7 +254,7 @@ function SmartBody({ det, query, onCopy }: { det: Detection; query: string; onCo
       return (
         <>
           <div className="mb-3 rounded-lg border border-warn/25 bg-warn/[0.06] px-3 py-2 text-[12px] text-warn">
-            {det.binaryHint}. Without a schema, Busscope can only show the raw bytes.
+            {det.binaryHint}. Without a schema, Azimuth can only show the raw bytes.
           </div>
           <HexView bytes={det.bytes} />
         </>
