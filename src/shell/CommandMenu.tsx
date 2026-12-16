@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Box, CornerDownLeft, Inbox, LayoutGrid, Network, Radar, Search, Zap } from "lucide-react";
-import type { Component, Entities, Fn, FunctionApp, Namespace } from "../types";
+import type { Component, Entities, Fn, FunctionApp, Namespace, ResourceGroup } from "../types";
 import { peekCache } from "../lib/query";
 import { cn, envOf } from "../lib/util";
 import { mod } from "../lib/platform";
@@ -26,6 +26,7 @@ export function CommandMenu({ open, onClose }: { open: boolean; onClose: () => v
       { id: "home", label: "Home", hint: "All tools", icon: <LayoutGrid />, run: () => go({ tool: "home" }), kbd: mod("0") },
       ...TOOLS.map((t) => ({ id: `tool:${t.id}`, label: t.name, hint: t.product, icon: t.glyph("size-4"), run: () => go({ tool: t.id }), kbd: mod(t.key) })),
     ];
+    if (subs.length > 1) hits.push({ id: "cost:all", label: "All subscriptions costs", hint: "Costs · every subscription together", icon: tool("cost").glyph("size-4"), run: () => go({ tool: "cost", all: true }) });
     for (const s of subs) {
       for (const ns of peekCache<Namespace[]>(`ns:${s.id}`) ?? []) {
         const env = envOf(ns.name);
@@ -43,6 +44,10 @@ export function CommandMenu({ open, onClose }: { open: boolean; onClose: () => v
       }
       for (const c of peekCache<Component[]>(`aicomp:${s.id}`) ?? [])
         hits.push({ id: c.id, label: c.name, hint: `Application Insights · ${s.name}`, icon: tool("ai").glyph("size-4"), env: envOf(c.name), run: () => go({ tool: "ai", component: c }) });
+      const rgs = peekCache<ResourceGroup[]>(`costrg:${s.id}`);
+      if (rgs) hits.push({ id: `cost:${s.id}`, label: `${s.name} costs`, hint: "Costs · whole subscription", icon: tool("cost").glyph("size-4"), run: () => go({ tool: "cost", sub: { id: s.id, name: s.name } }) });
+      for (const g of rgs ?? [])
+        hits.push({ id: `cost:${g.id}`, label: g.name, hint: `Costs · ${s.name}`, icon: tool("cost").glyph("size-4"), env: envOf(g.name), run: () => go({ tool: "cost", sub: { id: s.id, name: s.name }, rg: g.name }) });
     }
     return hits;
   }, [open, subs, go]);
@@ -86,7 +91,7 @@ export function CommandMenu({ open, onClose }: { open: boolean; onClose: () => v
                   if (e.key === "Enter") pick(results[idx]);
                   if (e.key === "Escape") onClose();
                 }}
-                placeholder="Search tools, namespaces, function apps, Insights resources… or paste a trace id"
+                placeholder="Search tools, namespaces, function apps, Insights resources, resource groups… or paste a trace id"
                 spellCheck={false}
                 className="h-full flex-1 bg-transparent text-[15px] text-fg outline-none placeholder:text-fg-3"
               />

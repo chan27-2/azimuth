@@ -37,7 +37,7 @@ export function Overview({ ns, onSelect }: { ns: Namespace; onSelect: (e: Entity
       </Header>
       {env === "prod" && (
         <div className="flex h-9 shrink-0 items-center gap-2 border-b border-bad/20 bg-bad/[0.06] px-5 text-[12px] text-bad">
-          <AlertTriangle className="size-3.5" /> Production namespace. Busscope only peeks, so no message is locked, completed or moved.
+          <AlertTriangle className="size-3.5" /> Production namespace. Azimuth only peeks, so no message is locked, completed or moved.
         </div>
       )}
       {access.data && !canRead(access.data) && (

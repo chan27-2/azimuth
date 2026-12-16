@@ -2,15 +2,20 @@
 // tool's navigation, and the accounts menu. Resizable and collapsible.
 import { useRef, useState, type ReactNode } from "react";
 import { motion } from "motion/react";
-import { LayoutGrid, Search } from "lucide-react";
+import { ChevronsDownUp, ChevronsUpDown, LayoutGrid, Search } from "lucide-react";
 import type { Account, Sub } from "../types";
 import { cn } from "../lib/util";
 import { isMac, mod } from "../lib/platform";
-import { Kbd, MAC_INSET, SidebarToggle, Tip } from "../ui/ui";
+import { Button, Kbd, MAC_INSET, SidebarToggle, Tip } from "../ui/ui";
+import { collapseAll, expandAll } from "../ui/tree";
+import type { ToolId } from "./nav";
 import { Logo } from "../ui/Logo";
 import { AccountsMenu } from "./AccountsMenu";
 import { TOOLS } from "./tools";
 import { useNav } from "./nav";
+
+// Each tool's subscription groups are keyed by the query that lists their resources.
+const TREE_PREFIX: Record<ToolId, string> = { sb: "ns:", fn: "fnapps:", ai: "aicomp:", cost: "costrg:" };
 
 export const SIDEBAR_MIN = 260;
 export const SIDEBAR_MAX = 520;
@@ -39,7 +44,20 @@ export function Sidebar({ width, collapsed, onResize, account, allSubs, hidden, 
           </button>
           <SidebarToggle />
         </div>
-        <div className="flex min-h-0 flex-1">
+        {/* Searches every tool, so it sits above the rail and the tool's own list. */}
+        <div className="shrink-0 px-3 pb-3">
+          <Tip content={{ title: "Jump to anything", body: "Namespaces, queues, function apps, Application Insights, resource groups and recent places, across every tool and subscription." }} side="bottom" block>
+            <button
+              onClick={openSearch}
+              className="flex h-8 w-full items-center gap-2 rounded-md border border-line bg-bg-1 pl-2.5 pr-1.5 text-[13px] text-fg-3 transition-colors duration-150 hover:border-line-2 hover:text-fg-2"
+            >
+              <Search className="size-3.5" />
+              <span className="flex-1 text-left">Jump to anything…</span>
+              <Kbd>{mod("K")}</Kbd>
+            </button>
+          </Tip>
+        </div>
+        <div className="flex min-h-0 flex-1 border-t border-line">
           <nav aria-label="Tools" className="flex w-12 shrink-0 flex-col items-center gap-1 border-r border-line pt-1">
             <RailButton active={place.tool === "home"} onClick={() => go({ tool: "home" })} tip={{ title: "Home", body: `All tools and recent items. ${mod("0")}` }}>
               <LayoutGrid className="size-[18px]" />
@@ -52,16 +70,18 @@ export function Sidebar({ width, collapsed, onResize, account, allSubs, hidden, 
             ))}
           </nav>
           <div className="flex min-w-0 flex-1 flex-col">
-            <div className="flex h-9 shrink-0 items-center px-4 text-[11px] font-medium uppercase tracking-[0.08em] text-fg-3">{current ? current.product : "Recent"}</div>
-            <div className="px-3 pb-1">
-              <button
-                onClick={openSearch}
-                className="flex h-8 w-full items-center gap-2 rounded-md border border-line bg-bg-1 pl-2.5 pr-1.5 text-[13px] text-fg-3 transition-colors duration-150 hover:border-line-2 hover:text-fg-2"
-              >
-                <Search className="size-3.5" />
-                <span className="flex-1 text-left">Jump to…</span>
-                <Kbd>{mod("K")}</Kbd>
-              </button>
+            <div className="flex h-9 shrink-0 items-center gap-1 pl-4 pr-2 text-[11px] font-medium uppercase tracking-[0.08em] text-fg-3">
+              <span className="min-w-0 flex-1 truncate">{current ? current.product : "Recent"}</span>
+              {current && subs.length > 0 && (
+                <>
+                  <Tip content={{ title: "Expand all", body: "Opens every subscription and loads its resources." }} side="bottom">
+                    <Button variant="ghost" size="icon-sm" aria-label="Expand all" onClick={() => expandAll(subs.map((s) => `${TREE_PREFIX[current.id]}${s.id}`))}><ChevronsUpDown /></Button>
+                  </Tip>
+                  <Tip content={{ title: "Collapse all", body: "Closes every subscription." }} side="bottom">
+                    <Button variant="ghost" size="icon-sm" aria-label="Collapse all" onClick={() => collapseAll(TREE_PREFIX[current.id])}><ChevronsDownUp /></Button>
+                  </Tip>
+                </>
+              )}
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
               {!subs.length && allSubs.length > 0 && place.tool !== "home" ? (

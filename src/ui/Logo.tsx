@@ -17,7 +17,7 @@ export function AzimuthGlyph({ className }: { className?: string }) {
   );
 }
 
-// Service Bus (Busscope): a horizontal bus with services attached above and below.
+// Service Bus: a horizontal bus with services attached above and below.
 export function BusGlyph({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden>
@@ -47,6 +47,17 @@ export function InsightsGlyph({ className }: { className?: string }) {
       <rect x="2.5" y="3.5" width="19" height="3.5" rx="1.75" fill="currentColor" opacity="0.85" />
       <rect x="6" y="10.25" width="11" height="3.5" rx="1.75" fill="#a78bfa" />
       <rect x="9.5" y="17" width="9" height="3.5" rx="1.75" fill="currentColor" opacity="0.6" />
+    </svg>
+  );
+}
+
+// Costs: three rising bars, the newest in the accent colour. Same pill shapes as the Insights glyph.
+export function CostGlyph({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden>
+      <rect x="3" y="13" width="4.6" height="8" rx="1.6" fill="currentColor" opacity="0.6" />
+      <rect x="9.7" y="8.5" width="4.6" height="12.5" rx="1.6" fill="currentColor" opacity="0.85" />
+      <rect x="16.4" y="3" width="4.6" height="18" rx="1.6" fill="#45d483" />
     </svg>
   );
 }

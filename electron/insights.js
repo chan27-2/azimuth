@@ -239,3 +239,104 @@ export async function query({ component, kql, range: r }) {
   if (!String(kql ?? "").trim()) throw new AppError("Write a query first.", "BAD_INPUT");
   return run(component, kql, range(r).span);
 }
+
+// ─── Usage: ingestion volume, daily caps, and whether data is being collected right now ─────────────
+// Volume per telemetry type comes from _BilledSize on the resource itself. Caps come from two places,
+// both of which apply: the classic Application Insights cap (currentbillingfeatures) and, for
+// workspace-based resources, the Log Analytics workspace's daily cap, which covers everything sent to the
+// workspace. The workspace's _LogOperation table records each time collection stopped and restarted.
+async function workspaceRows(subId, workspaceId, kql, timespan) {
+  const res = await request(`https://management.azure.com${workspaceId}/query?api-version=2017-10-01`, {
+    method: "POST", timeout: 90_000, retry: true,
+    headers: { authorization: `Bearer ${await token(subId)}`, "content-type": "application/json" },
+    body: JSON.stringify({ query: kql, timespan }),
+  });
+  const body = await res.json().catch(() => null);
+  if (!res.ok) throw queryError(res.status, body);
+  const t = body?.tables?.[0] ?? { columns: [], rows: [] };
+  return t.rows.map((r) => Object.fromEntries(t.columns.map((c, i) => [c.name, r[i]])));
+}
+
+async function armGet(subId, path, apiVersion) {
+  const res = await request(`https://management.azure.com${path}${path.includes("?") ? "&" : "?"}api-version=${apiVersion}`, { headers: { authorization: `Bearer ${await token(subId)}` } });
+  const body = await res.json().catch(() => null);
+  if (!res.ok) throw new AppError(body?.error?.message ?? `HTTP ${res.status}`, res.status === 403 ? "FORBIDDEN" : `HTTP_${res.status}`);
+  return body;
+}
+
+export async function usage({ component }) {
+  const sub = component.subscriptionId;
+  const errors = [];
+  const soft = (what) => (e) => { errors.push(`${what}: ${e.message}`); return null; };
+
+  const [arm, billing] = await Promise.all([
+    armGet(sub, component.id, "2020-02-02").catch(soft("Resource settings")),
+    armGet(sub, `${component.id}/currentbillingfeatures`, "2015-05-01").catch(soft("Application Insights daily cap")),
+  ]);
+  const p = arm?.properties ?? {};
+  const workspaceId = p.WorkspaceResourceId ?? null;
+  const cap = billing?.DataVolumeCap;
+
+  const [daily, hourly, roles, ws] = await Promise.all([
+    rowsOf(component, `union withsource=t *
+      | where timestamp > ago(30d)
+      | summarize GB = sum(_BilledSize) / 1e9, n = count(), lastSeen = max(timestamp) by day = bin(timestamp, 1d), itemType
+      | order by day asc`, "P30D").catch(soft("Daily volume")),
+    rowsOf(component, `union withsource=t *
+      | where timestamp > ago(48h)
+      | summarize GB = sum(_BilledSize) / 1e9 by at = bin(timestamp, 1h)
+      | order by at asc`, "PT48H").catch(soft("Hourly volume")),
+    rowsOf(component, `union withsource=t *
+      | where timestamp > ago(7d)
+      | summarize GB = sum(_BilledSize) / 1e9 by role = cloud_RoleName, itemType
+      | top 40 by GB desc`, "P7D").catch(soft("Volume by service")),
+    workspaceId ? armGet(sub, workspaceId, "2023-09-01").catch(soft("Workspace settings")) : null,
+  ]);
+
+  // The workspace's own numbers need read access to the workspace, which is often in another group.
+  let wsDaily = null, wsTables = null, wsResources = null, capEvents = null;
+  if (workspaceId && ws) {
+    const wsSub = workspaceId.split("/")[2];
+    [wsDaily, wsTables, wsResources, capEvents] = await Promise.all([
+      workspaceRows(wsSub, workspaceId, `Usage | where TimeGenerated > ago(30d) | where IsBillable
+        | summarize GB = sum(Quantity) / 1000 by day = bin(TimeGenerated, 1d) | order by day asc`, "P30D").catch(soft("Workspace volume")),
+      workspaceRows(wsSub, workspaceId, `Usage | where TimeGenerated > ago(7d) | where IsBillable
+        | summarize GB = sum(Quantity) / 1000 by table = DataType | top 12 by GB desc`, "P7D").catch(soft("Workspace tables")),
+      workspaceRows(wsSub, workspaceId, `union withsource=t App*
+        | where TimeGenerated > ago(7d)
+        | summarize GB = sum(_BilledSize) / 1e9 by resourceId = tolower(_ResourceId)
+        | top 12 by GB desc`, "P7D").catch(soft("Workspace volume by resource")),
+      workspaceRows(wsSub, workspaceId, `_LogOperation | where TimeGenerated > ago(30d) and Category == "Ingestion"
+        | where Detail has "Data collection" or Detail has "daily limit" or Detail has "quota"
+        | project at = TimeGenerated, level = Level, detail = Detail | order by at asc | take 500`, "P30D").catch(soft("Daily cap history")),
+    ]);
+  }
+
+  const wsp = ws?.properties ?? {};
+  const wcap = wsp.workspaceCapping ?? {};
+  // The cap resets at the same UTC time every day (quotaNextResetTime keeps that time of day even when the
+  // date is stale). Volume since the most recent reset is what counts against today's cap.
+  let sinceReset = null;
+  if (workspaceId && ws && wcap.dailyQuotaGb >= 0) {
+    const r = new Date(wcap.quotaNextResetTime ?? Date.now());
+    const now = new Date();
+    let last = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), r.getUTCHours(), r.getUTCMinutes());
+    if (last > now.getTime()) last -= 864e5;
+    const from = new Date(last).toISOString();
+    const rows = await workspaceRows(workspaceId.split("/")[2], workspaceId, `Usage | where TimeGenerated >= datetime(${from}) | where IsBillable | summarize GB = sum(Quantity) / 1000`, "P2D").catch(soft("Volume since reset"));
+    if (rows) sinceReset = { from, GB: Number(rows[0]?.GB) || 0 };
+  }
+  return {
+    component: { retentionDays: p.RetentionInDays ?? component.retentionDays ?? null, sampling: p.SamplingPercentage ?? null, ingestionMode: p.IngestionMode ?? null, workspaceId },
+    classicCap: cap ? { capGb: Number(cap.Cap) || null, resetHourUtc: Number(cap.ResetTime) || 0, warningPct: Number(cap.WarningThreshold) || null } : null,
+    workspace: ws ? {
+      id: workspaceId, name: ws.name, sku: wsp.sku?.name ?? null, retentionDays: wsp.retentionInDays ?? null,
+      capGb: wcap.dailyQuotaGb != null && wcap.dailyQuotaGb >= 0 ? wcap.dailyQuotaGb : null,
+      status: wcap.dataIngestionStatus ?? null, nextReset: wcap.quotaNextResetTime ?? null,
+    } : null,
+    daily: daily ?? [], hourly: hourly ?? [], roles: roles ?? [],
+    wsDaily, wsTables, wsResources, sinceReset,
+    capEvents: capEvents?.map((e) => ({ at: e.at, level: e.level, detail: e.detail, kind: /stopped|OverQuota/i.test(e.detail) ? "stopped" : /started|reset|RespectQuota/i.test(e.detail) ? "started" : "other" })) ?? null,
+    errors,
+  };
+}

@@ -1,4 +1,4 @@
-// Demo mode (AZIMUTH_DEMO=1): a made-up "Acme" estate so you can try Busscope, or take screenshots,
+// Demo mode (AZIMUTH_DEMO=1): a made-up "Acme" estate so you can try Azimuth, or take screenshots,
 // without an Azure subscription. Every name, id and payload here is fictional.
 import { gzipSync } from "node:zlib";
 import { randomUUID } from "node:crypto";

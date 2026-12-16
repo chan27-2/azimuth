@@ -268,3 +268,49 @@ export function functionRuns(c, role, fn, range, limit, failedOnly) {
 
 export const componentById = byId;
 export const remember = (operationId, value) => remembered.set(operationId, value);
+
+// Demo usage: the production resource shares a 5 GB workspace that runs out every evening, the others don't.
+export async function usage({ component }) {
+  await wait(400);
+  const capped = component.name === "acme-prod-appinsights";
+  const now = Date.now();
+  const day0 = Math.floor(now / 864e5) * 864e5;
+  const types = { request: 0.32, dependency: 0.9, trace: 2.1, exception: 0.08, customMetric: 0.55, performanceCounter: 0.12, pageView: 0.04 };
+  const scale = capped ? 1.6 : component.name.includes("dev") ? 0.08 : 0.25;
+  const daily = [];
+  for (let d = 29; d >= 0; d--) {
+    const r = rng(`${component.id}|usage|${d}`);
+    const dow = new Date(day0 - d * 864e5).getUTCDay();
+    const f = (dow === 0 || dow === 6 ? 0.55 : 1) * (1 + (29 - d) * 0.012) * (0.92 + r() * 0.16) * (d === 0 ? new Date().getUTCHours() / 24 : 1);
+    for (const [t, gb] of Object.entries(types)) daily.push({ day: new Date(day0 - d * 864e5).toISOString(), itemType: t, GB: gb * scale * f, n: Math.round(gb * scale * f * 9e5), lastSeen: new Date(Math.min(now - 9000, day0 - d * 864e5 + 864e5 - 1)).toISOString() });
+  }
+  // Capped: the workspace stops around 21:00 UTC most weekdays and restarts at midnight.
+  const capEvents = [];
+  if (capped) for (let d = 13; d >= 1; d--) {
+    const dow = new Date(day0 - d * 864e5).getUTCDay();
+    if (dow === 0 || dow === 6) continue;
+    const stopAt = day0 - d * 864e5 + (20 + rng(`stop${d}`)() * 2.5) * 36e5;
+    capEvents.push({ at: new Date(stopAt).toISOString(), level: "Warning", detail: "Data collection stopped due to daily limit of free data reached. Ingestion status = OverQuota", kind: "stopped" });
+    capEvents.push({ at: new Date(day0 - (d - 1) * 864e5 + 2000).toISOString(), level: "Info", detail: "Data collection started due to new day starting - daily limit reset. Ingestion status = RespectQuota", kind: "started" });
+  }
+  const hourly = Array.from({ length: 48 }, (_, i) => {
+    const at = Math.floor(now / 36e5) * 36e5 - (47 - i) * 36e5;
+    const h = new Date(at).getUTCHours();
+    const stopped = capped && capEvents.some((e, k) => e.kind === "stopped" && at >= Date.parse(e.at) && at < Date.parse(capEvents[k + 1]?.at ?? "2100-01-01"));
+    return { at: new Date(at).toISOString(), GB: stopped ? 0 : 4.1 * scale * (h >= 7 && h <= 19 ? 0.06 : 0.02) };
+  });
+  const totals = (t) => daily.filter((x) => x.itemType === t).reduce((a, b) => a + b.GB, 0);
+  const roles = (byId(component.id)?.roles ?? ["app"]).flatMap((role, i, all) => Object.keys(types).map((t) => ({ role, itemType: t, GB: (totals(t) / 30) * 7 * (all.length === 1 ? 1 : i === 0 ? 0.7 : 0.3 / (all.length - 1)) })));
+  return {
+    component: { retentionDays: 90, sampling: capped ? null : 100, ingestionMode: "LogAnalytics", workspaceId: `/subscriptions/${component.subscriptionId}/resourceGroups/${component.resourceGroup}/providers/Microsoft.OperationalInsights/workspaces/${component.workspace}` },
+    classicCap: { capGb: 100, resetHourUtc: 0, warningPct: 90 },
+    workspace: { id: "ws", name: component.workspace, sku: "PerGB2018", retentionDays: 30, capGb: capped ? 5 : null, status: "RespectQuota", nextReset: new Date(day0 + 864e5).toISOString() },
+    daily, hourly, roles: roles.sort((a, b) => b.GB - a.GB).slice(0, 40),
+    wsDaily: Array.from({ length: 30 }, (_, k) => ({ day: new Date(day0 - (29 - k) * 864e5).toISOString(), GB: daily.filter((x) => x.day === new Date(day0 - (29 - k) * 864e5).toISOString()).reduce((a, b) => a + b.GB, 0) * 1.15 })),
+    wsTables: [["AppTraces", 2.1], ["AppDependencies", 0.9], ["AppMetrics", 0.55], ["AppRequests", 0.32], ["AppPerformanceCounters", 0.12], ["ContainerLogV2", 0.4]].map(([table, gb]) => ({ table, GB: gb * scale * 7 })),
+    wsResources: [{ resourceId: component.id.toLowerCase(), GB: 4.1 * scale * 7 * 0.87 }, { resourceId: `/subscriptions/${component.subscriptionId}/resourcegroups/acme-aks/providers/microsoft.containerservice/managedclusters/acme-aks`, GB: 0.4 * scale * 7 }],
+    sinceReset: capped ? { from: new Date(day0).toISOString(), GB: Math.min(5, 5 * (new Date().getUTCHours() / 21)) } : null,
+    capEvents: capped ? capEvents : [],
+    errors: [],
+  };
+}

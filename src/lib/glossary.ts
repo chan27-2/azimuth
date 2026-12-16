@@ -6,7 +6,7 @@ import { modClick } from "./platform";
 type Entry = { title: string; body?: string };
 
 export const env: Record<Env, Entry> = {
-  prod: { title: "Production", body: "The name contains “prod”. Treat what you see here as live customer data. Busscope only peeks, and running a function asks you to confirm." },
+  prod: { title: "Production", body: "The name contains “prod”. Treat what you see here as live customer data. Azimuth only peeks, and running a function asks you to confirm." },
   preview: { title: "Preview environment", body: "The name contains “preview”." },
   dev: { title: "Development", body: "The name contains “dev”." },
   ci: { title: "CI environment", body: "The name contains “ci”." },
@@ -26,20 +26,20 @@ export const access = {
 };
 
 export const auth = {
-  entra: { title: "Signed in with Entra ID", body: "Your az CLI identity has a Service Bus data role on this namespace, so Busscope reads messages as you." },
+  entra: { title: "Signed in with Entra ID", body: "Your az CLI identity has a Service Bus data role on this namespace, so Azimuth reads messages as you." },
   connection: {
     title: "Using your connection string",
     body: "You pasted a connection string for this namespace. It's kept in memory until you quit Azimuth. Click × to forget it now.",
   },
   sas: {
     title: "Using a SAS key read over ARM",
-    body: "Your identity has no Service Bus data role here, so Busscope used your management (Contributor) access to read the namespace's RootManageSharedAccessKey and peek with it. The key stays in memory. Ask for “Azure Service Bus Data Receiver” to use Entra instead.",
+    body: "Your identity has no Service Bus data role here, so Azimuth used your management (Contributor) access to read the namespace's RootManageSharedAccessKey and peek with it. The key stays in memory. Ask for “Azure Service Bus Data Receiver” to use Entra instead.",
   },
 };
 
 export const ui = {
   peek: { title: "Peek", body: "Reads messages without locking or removing them. Consumers are unaffected and delivery counts don't change." },
-  peekSize: { title: "How many messages to peek", body: "Busscope reads from the oldest message forward, up to this many." },
+  peekSize: { title: "How many messages to peek", body: "Azimuth reads from the oldest message forward, up to this many." },
   activeTab: { title: "Active messages", body: "Messages waiting to be received by a consumer." },
   dlqTab: { title: "Dead-letter queue", body: "Messages Service Bus set aside because they couldn't be delivered or processed. They stay here until someone resubmits or deletes them." },
   histogram: { title: "When these messages were enqueued", body: "Each bar is a slice of time between the oldest and newest peeked message. Click a bar to show only that slice." },
@@ -86,17 +86,17 @@ export const edge = {
 
 export function layer(l: Layer): Entry {
   switch (l.kind) {
-    case "gzip": return { title: "Gzip-compressed", body: "The body started with the gzip magic bytes 1F 8B, so Busscope decompressed it and kept detecting." };
-    case "base64": return { title: "Base64 text", body: "The body was a base64 string. Busscope decoded it to bytes and kept detecting." };
-    case "bom": return { title: "UTF-8 byte-order mark", body: "The body started with EF BB BF, an invisible marker some .NET serializers add. Busscope stripped it." };
+    case "gzip": return { title: "Gzip-compressed", body: "The body started with the gzip magic bytes 1F 8B, so Azimuth decompressed it and kept detecting." };
+    case "base64": return { title: "Base64 text", body: "The body was a base64 string. Azimuth decoded it to bytes and kept detecting." };
+    case "bom": return { title: "UTF-8 byte-order mark", body: "The body started with EF BB BF, an invisible marker some .NET serializers add. Azimuth stripped it." };
     case "json-string": return { title: "Double-encoded JSON", body: "The body was a JSON string whose contents were JSON again, which usually means the sender serialized twice." };
-    case "cloudevent": return { title: `CloudEvent ${l.envelope.specversion}`, body: "A CNCF CloudEvents envelope (it has specversion, type and source). Busscope shows the envelope separately and decodes its data field." };
+    case "cloudevent": return { title: `CloudEvent ${l.envelope.specversion}`, body: "A CNCF CloudEvents envelope (it has specversion, type and source). Azimuth shows the envelope separately and decodes its data field." };
     case "masstransit": return { title: "MassTransit envelope", body: "A MassTransit message envelope. The envelope is shown separately and the inner message is decoded." };
   }
 }
 
 export const bodyType: Record<string, Entry> = {
-  data: { title: "AMQP data section", body: "The body travels as raw bytes, which is what the .NET and Java SDKs send. Busscope has to work out the format itself." },
+  data: { title: "AMQP data section", body: "The body travels as raw bytes, which is what the .NET and Java SDKs send. Azimuth has to work out the format itself." },
   value: { title: "AMQP value section", body: "The body is a single AMQP-typed value, such as a string or a map. Older or non-.NET senders often use this." },
   sequence: { title: "AMQP sequence section", body: "The body is a list of AMQP values. This is rare." },
 };
@@ -114,7 +114,7 @@ export const declared = (ct: string, mismatch: boolean): Entry => ({
   title: mismatch ? "Content-Type doesn't match the body" : "Content-Type",
   body: mismatch
     ? `The sender labelled this “${ct}”, but the body parses as something else. Consumers that trust the label may fail on this message.`
-    : `The sender labelled this “${ct}”. Busscope treats the label as a hint and still checks the bytes.`,
+    : `The sender labelled this “${ct}”. Azimuth treats the label as a hint and still checks the bytes.`,
 });
 
 export const tag = {
@@ -217,4 +217,26 @@ export const fn = {
   authLevel: (l: string) => l === "anonymous" ? "Anyone with the URL can call it." : l === "admin" ? "Needs the app's master key. Azimuth adds it for you." : "Needs a function key. Azimuth adds it for you.",
   disabled: "Disabled in Azure (AzureWebJobs.<name>.Disabled). It doesn't run on its trigger and Run won't start it.",
   invocation: { title: "Invocation", body: "One run of the function. Click to see everything it did: calls it made, logs it wrote and exceptions it threw." },
+};
+
+export const cost = {
+  months: { title: "History", body: "Full calendar months plus this month so far. Forecasts, anomalies and savings always use the last 8 weeks, and at least three months are read, so 1, 2 and 3 months load once. Six months and a year take longer." },
+  freshness: { title: "How fresh cost data is", body: "Azure records usage within hours, but Cost Management usually takes 8–24 hours (sometimes up to 72) to show it. Today is always partial, and recent days that are still well below normal are treated as still arriving: drawn faint, left out of trends, and replaced by their forecast in totals." },
+  yesterday: { title: "Yesterday", body: "Actual billed cost for yesterday (UTC). If it's still arriving, the final figure will be higher." },
+  runRate: { title: "Daily run rate", body: "The average over the last 7 complete days, compared with the 7 days before. A full week, so weekends don't skew it." },
+  mtd: { title: "Month to date", body: "Billed so far this calendar month (UTC), including days still arriving. Compared with the same number of days last month." },
+  month: { title: "Month-end forecast", body: "What's billed so far plus a forecast for the rest of the month. The forecast follows the weekday pattern and the recent trend, ignores one-off spikes, and starts from the new level after a step change." },
+  next30: { title: "Next 30 days", body: "Forecast total from tomorrow. The trend is damped, so it bends towards flat further out rather than compounding forever." },
+  savings: { title: "Savings", body: "Found by rules over your billing data and resource settings: unused resources, stopped-but-billed VMs, oversized non-production tiers, always-on development compute, steady capacity worth committing to, and runaway logging. Plus Azure Advisor's cost recommendations. “Likely” counts high and medium confidence only; nothing is counted twice for the same resource." },
+  chart: { title: "Daily cost", body: "Each bar is one UTC day, split into the five biggest items. Faint, hatched bars are still arriving, with a dashed mark where they're expected to end up. The dashed line and shaded band on the right are the forecast and its likely range. Red dots are anomalies." },
+  insights: { title: "What's going on", body: "Statements derived from the numbers: trend (Theil–Sen slope with the weekday pattern removed), step changes (the best split into two levels), spikes (more than 4 robust standard deviations from the previous two weeks), new and stopped items, and how spend splits between capacity and usage." },
+  scaling: { title: "How it scales", body: "Every meter is classed as fixed capacity (steady day to day: instances, vCores, units) or usage-driven (varies: operations, ingestion, executions, data transfer). Usage-driven cost scales with traffic; capacity stays flat until it's scaled out. When Application Insights request counts are available, cost per request is fitted on them." },
+  fixed: { title: "Fixed capacity", body: "Costs about the same every day regardless of load: VM and plan instances, vCores, messaging units, disks, IPs. It changes only when you scale, resize, stop or delete something." },
+  usage: { title: "Follows usage", body: "Rises and falls with traffic and data: operations, transactions, log ingestion, executions, data transfer, stored data." },
+  nonprod: { title: "Non-production", body: "Its tags or name (dev, test, qa, uat, staging, sandbox…) mark it as non-production, so savings rules for development environments apply." },
+  confidence: {
+    high: { title: "High confidence", body: "The resource is unused or misconfigured beyond doubt (or Azure Advisor computed it), and the saving is its actual billed cost." },
+    medium: { title: "Medium confidence", body: "The saving follows from list-price ratios between tiers or schedules. Your discounts and usage can move it either way." },
+    low: { title: "Low confidence", body: "A reasonable estimate that depends on things Azimuth can't see, like how much data is read or how much telemetry sampling would drop." },
+  },
 };

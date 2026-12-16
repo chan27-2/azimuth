@@ -37,7 +37,7 @@ export function AccessPanel({ ns, access, rejected, user, onConnected }: { ns: N
           {rejected && (access.receive || access.listKeys) ? (
             <>Azure says you have access to <span className="font-mono text-[12px] text-fg">{ns.name}</span>, but Service Bus rejected it. A new role assignment can take a few minutes to apply, and if local (SAS) authentication is disabled on the namespace, access keys don't work at all.</>
           ) : (
-            <>On <span className="font-mono text-[12px] text-fg">{ns.name}</span> your account has neither a Service Bus data role nor permission to read the access keys, so Busscope has no way to peek.</>
+            <>On <span className="font-mono text-[12px] text-fg">{ns.name}</span> your account has neither a Service Bus data role nor permission to read the access keys, so Azimuth has no way to peek.</>
           )}
         </p>
 

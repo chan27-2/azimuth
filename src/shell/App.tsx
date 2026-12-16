@@ -5,7 +5,7 @@ import type { Account, Sub } from "../types";
 import { api } from "../lib/api";
 import { useQuery } from "../lib/query";
 import { store, stored } from "../lib/storage";
-import { Empty, HistoryState, SidebarState, Spinner } from "../ui/ui";
+import { Empty, HistoryState, SidebarState, Spinner, ZoomToast } from "../ui/ui";
 import { Sidebar } from "./Sidebar";
 import { CommandMenu } from "./CommandMenu";
 import { Home, HomeNav } from "./Home";
@@ -18,10 +18,12 @@ import { FunctionsNav } from "../tools/functions/Nav";
 import { FunctionsView } from "../tools/functions/View";
 import { InsightsNav } from "../tools/insights/Nav";
 import { InsightsView } from "../tools/insights/View";
+import { CostNav } from "../tools/costs/Nav";
+import { CostView } from "../tools/costs/View";
 
 
-type Places = { sb: Place; fn: Place; ai: Place };
-const EMPTY: Places = { sb: { tool: "sb" }, fn: { tool: "fn" }, ai: { tool: "ai" } };
+type Places = { sb: Place; fn: Place; ai: Place; cost: Place };
+const EMPTY: Places = { sb: { tool: "sb" }, fn: { tool: "fn" }, ai: { tool: "ai" }, cost: { tool: "cost" } };
 const isTyping = (e: KeyboardEvent) => e.target instanceof HTMLElement && (e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName));
 
 export type Recent = { key: string; label: string; hint: string; place: Place; at: number };
@@ -31,6 +33,7 @@ function up(p: Place): Place {
   if (p.tool === "sb") return p.entity ? { tool: "sb", ns: p.ns } : p.ns ? { tool: "sb", ns: undefined } : p;
   if (p.tool === "fn") return p.fn ? { tool: "fn", app: p.app } : p.app ? { tool: "fn", app: undefined } : p;
   if (p.tool === "ai") return p.trace && p.component ? { ...p, trace: undefined } : p.component || p.trace ? { tool: "ai", component: undefined } : p;
+  if (p.tool === "cost") return p.day ? { ...p, day: undefined } : p.rg ? { tool: "cost", sub: p.sub } : p.sub ? { tool: "cost", all: true } : p;
   return p;
 }
 
@@ -136,7 +139,7 @@ export function App() {
         <div className="flex h-full">
           {subs.data ? (
             <Sidebar width={width} collapsed={collapsed} onResize={resize} account={account.data} allSubs={subs.data} hidden={hidden} onHiddenChange={setHidden}>
-              {place.tool === "sb" ? <ServiceBusNav /> : place.tool === "fn" ? <FunctionsNav /> : place.tool === "ai" ? <InsightsNav /> : <HomeNav recent={recent} />}
+              {place.tool === "sb" ? <ServiceBusNav /> : place.tool === "fn" ? <FunctionsNav /> : place.tool === "ai" ? <InsightsNav /> : place.tool === "cost" ? <CostNav /> : <HomeNav recent={recent} />}
             </Sidebar>
           ) : (
             <aside className="drag flex shrink-0 items-center justify-center gap-2 border-r border-line text-[13px] text-fg-3" style={{ width }}>
@@ -152,6 +155,8 @@ export function App() {
                   <FunctionsView place={place} />
                 ) : place.tool === "ai" ? (
                   <InsightsView place={place} />
+                ) : place.tool === "cost" ? (
+                  <CostView place={place} />
                 ) : (
                   <Home recent={recent} ready={!!account.data} />
                 )}
@@ -160,6 +165,7 @@ export function App() {
           </main>
           {subs.data && <CommandMenu open={cmd} onClose={() => setCmd(false)} />}
           <SwipeIndicator />
+          <ZoomToast />
         </div>
       </HistoryState.Provider>
       </SidebarState.Provider>

@@ -2,7 +2,8 @@
 // Surfaces: bg → bg-1 (fields, cards) → bg-2 (hover) → bg-3 (selected). Borders: line → line-2 on hover/focus.
 import { animate, motion, useMotionValue, useTransform, AnimatePresence } from "motion/react";
 import { createPortal } from "react-dom";
-import { createContext, forwardRef, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
+import { createContext, forwardRef, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
+import { onZoom, setZoom } from "../lib/api";
 import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronRight, Copy, PanelLeft, Search, X } from "lucide-react";
 import { isMac, isWindows, mod } from "../lib/platform";
 import { cn, copy, compact, type Env } from "../lib/util";
@@ -74,8 +75,10 @@ export const Field = forwardRef<HTMLInputElement, FieldProps>(function Field({ v
 });
 
 // ─── Select ──────────────────────────────────────────────────────────────────
-export function Select<T extends string | number>({ value, onChange, options, label, align = "end" }: {
-  value: T; onChange: (v: T) => void; options: { value: T; label: ReactNode }[]; label?: string; align?: "start" | "end";
+// size "sm" is the quiet, borderless form used inside list sub-bars (sort orders and the like), so it sits on
+// the bar's text line instead of reading as a second toolbar.
+export function Select<T extends string | number>({ value, onChange, options, label, align = "end", size = "md" }: {
+  value: T; onChange: (v: T) => void; options: { value: T; label: ReactNode }[]; label?: string; align?: "start" | "end"; size?: "md" | "sm";
 }) {
   const [open, setOpen] = useState(false);
   const [hi, setHi] = useState(0);
@@ -109,9 +112,11 @@ export function Select<T extends string | number>({ value, onChange, options, la
           if (e.key === "Enter" || e.key === " ") { e.preventDefault(); choose(options[hi].value); }
           if (e.key === "Escape") setOpen(false);
         }}
-        className="gap-2 pl-3 pr-2.5"
+        variant={size === "sm" ? "ghost" : "secondary"}
+        size={size}
+        className={size === "sm" ? "gap-1 px-2 text-fg-2" : "gap-2 pl-3 pr-2.5"}
       >
-        <span className="text-fg">{current?.label}</span>
+        <span className={size === "sm" ? undefined : "text-fg"}>{current?.label}</span>
         <motion.span animate={{ rotate: open ? 180 : 0 }} transition={{ duration: 0.15 }} className="flex text-fg-3">
           <ChevronDown />
         </motion.span>
@@ -309,6 +314,50 @@ export function HistoryButtons() {
   );
 }
 
+// ─── Zoom ────────────────────────────────────────────────────────────────────
+// The main process owns zoom (⌘+ / ⌘− / ⌘⇧0); this mirrors the level for the header badge and the toast.
+let zoomNow = 1;
+let zoomAt = 0; // when the level last changed from the keyboard; the first message is the saved level
+let zoomSeen = false;
+const zoomListeners = new Set<() => void>();
+onZoom((z) => { zoomAt = zoomSeen && z !== zoomNow ? Date.now() : 0; zoomSeen = true; zoomNow = z; zoomListeners.forEach((l) => l()); });
+const useZoom = () => useSyncExternalStore((l) => (zoomListeners.add(l), () => zoomListeners.delete(l)), () => zoomNow);
+
+export function ZoomBadge() {
+  const z = useZoom();
+  if (Math.abs(z - 1) < 0.001) return null;
+  return (
+    <Tip content={{ title: `Zoom ${Math.round(z * 100)}%`, body: `${mod("+")} and ${mod("−")} change it. Click, or press ${isMac ? "⌘⇧0" : "Ctrl+Shift+0"}, to go back to 100%.` }} side="bottom">
+      <button onClick={() => setZoom(1)} className="no-drag ml-1 inline-flex h-6 shrink-0 items-center rounded-md border border-line bg-bg-1 px-1.5 text-[11.5px] tabular text-fg-2 transition-colors duration-150 hover:border-line-2 hover:text-fg">
+        {Math.round(z * 100)}%
+      </button>
+    </Tip>
+  );
+}
+
+// Shown for a moment after each change, like a browser's zoom bubble.
+export function ZoomToast() {
+  const z = useZoom();
+  const [show, setShow] = useState(false);
+  useEffect(() => {
+    if (!zoomAt || Date.now() - zoomAt > 500) return;
+    setShow(true);
+    const t = setTimeout(() => setShow(false), 1100);
+    return () => clearTimeout(t);
+  }, [z]);
+  return createPortal(
+    <AnimatePresence>
+      {show && (
+        <motion.div initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.12 }}
+          className="pointer-events-none fixed left-1/2 top-16 z-[120] -translate-x-1/2 rounded-lg border border-line-2 bg-bg-2 px-3 py-1.5 text-[13px] font-medium tabular text-fg shadow-[0_8px_24px_rgba(0,0,0,0.5)]">
+          {Math.round(z * 100)}%
+        </motion.div>
+      )}
+    </AnimatePresence>,
+    document.body,
+  );
+}
+
 export function Header({ children }: { children: ReactNode }) {
   const { collapsed } = useContext(SidebarState);
   return (
@@ -316,6 +365,7 @@ export function Header({ children }: { children: ReactNode }) {
       <div className="flex shrink-0 items-center">
         {collapsed && <SidebarToggle />}
         <HistoryButtons />
+        <ZoomBadge />
       </div>
       {children}
     </header>
