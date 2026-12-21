@@ -128,8 +128,11 @@ export type AdvisorRec = {
 };
 // Raw cost data for a subscription or resource group. Every daily array lines up with `days` (UTC dates,
 // oldest first, today last). Items are resource ids in a resource group, resource group names in a subscription.
+// How costs are counted: "actual" as invoiced (purchases as lumps), "amortized" with purchases spread over the
+// days and resources they cover.
+export type CostBasis = "actual" | "amortized";
 export type CostRaw = {
-  subId: string; rg: string | null; months: number; currency: string; today: string; days: string[];
+  subId: string; rg: string | null; months: number; basis?: CostBasis; currency: string; today: string; days: string[];
   items: { key: string; daily: number[] }[];
   meters: { category: string; meter: string; daily: number[] }[]; meterFrom: number;
   usage: { resourceId: string; meter: string; cost: number; quantity: number }[];
@@ -142,7 +145,7 @@ export type CostRaw = {
 
 // One subscription, briefly: daily cost per resource group and per service, and Advisor's cost advice.
 export type CostSummary = {
-  subId: string; months: number; currency: string; today: string; days: string[];
+  subId: string; months: number; basis?: CostBasis; currency: string; today: string; days: string[];
   groups: { key: string; daily: number[] }[];
   services: { name: string; daily: number[] }[]; serviceFrom: number;
   advisor: AdvisorRec[]; usdRate?: number | null; warnings: string[]; fetchedAt: string;
@@ -188,7 +191,7 @@ export type Api = {
   };
   cost: {
     resourceGroups(subId: string): Promise<ResourceGroup[]>;
-    scope(arg: { subId: string; rg?: string | null; months?: number; force?: boolean }): Promise<CostRaw>;
-    summary(arg: { subId: string; months?: number; force?: boolean }): Promise<CostSummary>;
+    scope(arg: { subId: string; rg?: string | null; months?: number; basis?: CostBasis; force?: boolean }): Promise<CostRaw>;
+    summary(arg: { subId: string; months?: number; basis?: CostBasis; force?: boolean }): Promise<CostSummary>;
   };
 };

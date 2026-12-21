@@ -13,6 +13,12 @@ const COST_API = "2023-11-01";
 const MONTHS = [3, 6, 12]; // the UI shows 1 and 2 months from a 3-month read
 const METER_DAYS = 56; // the per-meter series only needs 8 weeks
 const USAGE_DAYS = 30;
+// Two ways to count the same bill. "actual" is what's invoiced each day: a reservation or savings plan is one
+// lump on the day it's bought, and the usage it covers costs nothing. "amortized" spreads each purchase over
+// the days it covers and charges it to the resources that used it, so every subscription carries its true
+// running cost (the way FinOps reports usually count).
+const BASES = { actual: "ActualCost", amortized: "AmortizedCost" };
+const basisOf = (b) => (b in BASES ? b : "amortized");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const day = (d) => d.toISOString().slice(0, 10);
@@ -121,9 +127,9 @@ function usdRateOf(rows, currency, since) {
   return usd > 0 && local > 0 ? local / usd : null;
 }
 
-async function costQuery(subId, scope, { from, to, granularity, grouping, quantity, filter, usd }, fresh = false) {
+async function costQuery(subId, scope, { from, to, granularity, grouping, quantity, filter, usd, basis = "actual" }, fresh = false) {
   const body = {
-    type: "ActualCost",
+    type: BASES[basis],
     timeframe: "Custom",
     timePeriod: { from: `${from}T00:00:00Z`, to: `${to}T23:59:59Z` },
     dataset: {
@@ -267,7 +273,10 @@ async function traffic(subId, rg, inv, days) {
 }
 
 // ─── Shared helpers ───────────────────────────────────────────────────────────
-const isPurchase = (r) => !!r.ChargeType && !/^usage$/i.test(r.ChargeType);
+// Under actual cost every non-usage charge (purchases, refunds) is a lump sum. Under amortized cost those are
+// spread into usage, and what's left that isn't usage is either an unamortizable purchase (Marketplace) or
+// unused reservation / savings-plan time, which is a real daily cost of its own resource group.
+const isPurchase = (basis) => (r) => !!r.ChargeType && (basis === "amortized" ? /^(purchase|refund)$/i.test(r.ChargeType) : !/^usage$/i.test(r.ChargeType));
 // History starts on the 1st of the month `months` back and runs to today (UTC).
 function historyDays(months) {
   const today = todayUtc();
@@ -305,12 +314,13 @@ function seriesOf(days, currency) {
 // subscription's own page makes, so whichever runs first serves both) and daily cost per service over the
 // last 8 weeks, plus Azure Advisor's cost recommendations.
 const summaries = new Map();
-export async function summary({ subId, months = 3, force = false }) {
+export async function summary({ subId, months = 3, basis, force = false }) {
   if (!MONTHS.includes(months)) months = 3;
-  const key = `${subId}|${months}`;
+  basis = basisOf(basis);
+  const key = `${subId}|${months}|${basis}`;
   const hit = summaries.get(key);
   if (hit?.value && Date.now() - hit.at < (force ? 3 : 30) * 60_000) return hit.value;
-  const pending = hit?.pending && !force ? hit.pending : loadSummary(subId, months, force);
+  const pending = hit?.pending && !force ? hit.pending : loadSummary(subId, months, basis, force);
   summaries.set(key, { ...hit, pending });
   try {
     const value = await pending;
@@ -322,19 +332,19 @@ export async function summary({ subId, months = 3, force = false }) {
   }
 }
 
-async function loadSummary(subId, months, fresh) {
+async function loadSummary(subId, months, basis, fresh) {
   const { today, days, HISTORY } = historyDays(months);
   const path = `/subscriptions/${subId}`;
   const warnings = [];
   const adv = advisor(subId, null).catch(() => []);
-  const groups = await costQueryWithUsd(subId, path, { from: days[0], to: today, granularity: "Daily", grouping: ["ResourceGroupName", "ChargeType"] }, fresh);
-  const services = await costQuery(subId, path, { from: days[HISTORY - METER_DAYS], to: today, granularity: "Daily", grouping: ["MeterCategory"], filter: USAGE_ONLY }, fresh)
+  const groups = await costQueryWithUsd(subId, path, { from: days[0], to: today, granularity: "Daily", grouping: ["ResourceGroupName", "ChargeType"], basis }, fresh);
+  const services = await costQuery(subId, path, { from: days[HISTORY - METER_DAYS], to: today, granularity: "Daily", grouping: ["MeterCategory"], filter: USAGE_ONLY, basis }, fresh)
     .catch((e) => { warnings.push(`Couldn't break costs down by service (${e.message}).`); return []; });
   const currency = mainCurrency(groups, warnings);
   const series = seriesOf(days, currency);
   return {
-    subId, months, currency, today, days,
-    groups: series(groups, (r) => (isPurchase(r) ? PURCHASES : (r.ResourceGroupName || "(none)").toLowerCase())).map(([key, v]) => ({ key, daily: v.daily })),
+    subId, months, basis, currency, today, days,
+    groups: series(groups, (r) => (isPurchase(basis)(r) ? PURCHASES : (r.ResourceGroupName || "(none)").toLowerCase())).map(([key, v]) => ({ key, daily: v.daily })),
     services: series(services, (r) => r.MeterCategory || "Other").map(([name, v]) => ({ name, daily: v.daily })),
     serviceFrom: HISTORY - METER_DAYS,
     advisor: await adv,
@@ -347,14 +357,15 @@ async function loadSummary(subId, months, fresh) {
 // ─── Scope ────────────────────────────────────────────────────────────────────
 const cache = new Map();
 
-export async function scope({ subId, rg = null, months = 3, force = false }) {
+export async function scope({ subId, rg = null, months = 3, basis, force = false }) {
   if (!MONTHS.includes(months)) months = 3;
-  const key = `${subId}|${(rg ?? "").toLowerCase()}|${months}`;
+  basis = basisOf(basis);
+  const key = `${subId}|${(rg ?? "").toLowerCase()}|${months}|${basis}`;
   const hit = cache.get(key);
   // A refresh within 3 minutes of the last read returns the same data: Cost Management only updates a few
   // times a day, and querying again so soon just runs into its rate limit.
   if (hit?.value && Date.now() - hit.at < (force ? 3 : 30) * 60_000) return hit.value;
-  const pending = hit?.pending && !force ? hit.pending : load(subId, rg, months, force);
+  const pending = hit?.pending && !force ? hit.pending : load(subId, rg, months, basis, force);
   cache.set(key, { ...hit, pending });
   try {
     const value = await pending;
@@ -366,7 +377,7 @@ export async function scope({ subId, rg = null, months = 3, force = false }) {
   }
 }
 
-async function load(subId, rg, months, fresh = false) {
+async function load(subId, rg, months, basis, fresh = false) {
   const { today, days, HISTORY } = historyDays(months);
   const path = rg ? `/subscriptions/${subId}/resourceGroups/${encodeURIComponent(rg)}` : `/subscriptions/${subId}`;
   const dim = rg ? "ResourceId" : "ResourceGroupName";
@@ -377,10 +388,10 @@ async function load(subId, rg, months, fresh = false) {
   const adv = advisor(subId, rg).catch(() => []);
 
   // The main series must work; the others degrade to warnings.
-  const items = await costQueryWithUsd(subId, path, { from: days[0], to: today, granularity: "Daily", grouping: [dim, "ChargeType"] }, fresh);
-  const meters = await costQuery(subId, path, { from: days[HISTORY - METER_DAYS], to: today, granularity: "Daily", grouping: ["MeterCategory", "Meter"], filter: USAGE_ONLY }, fresh)
+  const items = await costQueryWithUsd(subId, path, { from: days[0], to: today, granularity: "Daily", grouping: [dim, "ChargeType"], basis }, fresh);
+  const meters = await costQuery(subId, path, { from: days[HISTORY - METER_DAYS], to: today, granularity: "Daily", grouping: ["MeterCategory", "Meter"], filter: USAGE_ONLY, basis }, fresh)
     .catch((e) => { warnings.push(`Couldn't break costs down by meter (${e.message}).`); return []; });
-  const usage = await costQuery(subId, path, { from: days[HISTORY - USAGE_DAYS], to: today, granularity: "None", grouping: ["ResourceId", "Meter"], quantity: true, filter: USAGE_ONLY }, fresh)
+  const usage = await costQuery(subId, path, { from: days[HISTORY - USAGE_DAYS], to: today, granularity: "None", grouping: ["ResourceId", "Meter"], quantity: true, filter: USAGE_ONLY, basis }, fresh)
     .catch((e) => { warnings.push(`Couldn't read per-resource usage (${e.message}).`); return []; });
 
   const currency = mainCurrency(items, warnings);
@@ -388,8 +399,8 @@ async function load(subId, rg, months, fresh = false) {
 
   const invList = await inv;
   const value = {
-    subId, rg, months, currency, today, days,
-    items: series(items, (r) => (isPurchase(r) ? PURCHASES : (r[dim] || "(none)").toLowerCase())).map(([key, v]) => ({ key, daily: v.daily })),
+    subId, rg, months, basis, currency, today, days,
+    items: series(items, (r) => (isPurchase(basis)(r) ? PURCHASES : (r[dim] || "(none)").toLowerCase())).map(([key, v]) => ({ key, daily: v.daily })),
     meters: series(meters, (r) => `${r.MeterCategory}|${r.Meter}`).map(([, v]) => ({ category: v.row.MeterCategory || "Other", meter: v.row.Meter || "Other", daily: v.daily })),
     meterFrom: HISTORY - METER_DAYS,
     usage: usage.filter((r) => !r.currency || r.currency === currency).map((r) => ({ resourceId: (r.ResourceId || "").toLowerCase(), meter: r.Meter || "Other", cost: r.cost, quantity: r.quantity ?? 0 })),

@@ -4,7 +4,7 @@
 import { useSyncExternalStore } from "react";
 import { store, stored } from "../../lib/storage";
 import { CircleSlash, FolderClosed, Layers, LayoutList } from "lucide-react";
-import type { CostRaw, CostSummary, ResourceGroup, Sub } from "../../types";
+import type { CostBasis, CostRaw, CostSummary, ResourceGroup, Sub } from "../../types";
 import { api } from "../../lib/api";
 import { useCached, useQuery } from "../../lib/query";
 import { Spinner, Tip } from "../../ui/ui";
@@ -12,9 +12,9 @@ import { Chevron, Disclosure, Leaf, SubscriptionList, useTreeOpen } from "../../
 import { useNav } from "../../shell/nav";
 import { money } from "./analyze";
 
-export const scopeKey = (subId: string, rg: string | null | undefined, months: number) => `cost:${subId}|${(rg ?? "").toLowerCase()}|${months}`;
+export const scopeKey = (subId: string, rg: string | null | undefined, months: number, basis: CostBasis) => `cost:${subId}|${(rg ?? "").toLowerCase()}|${months}|${basis}`;
 // The all-subscriptions page's light read of one subscription (daily cost per resource group).
-export const summaryKey = (subId: string, months: number) => `costsum:${subId}|${months}`;
+export const summaryKey = (subId: string, months: number, basis: CostBasis) => `costsum:${subId}|${months}|${basis}`;
 
 // How many months of history to show: 1, 2, 3, 6 or 12 full months plus this one. One setting for every scope.
 const MONTH_KEY = "cost.months";
@@ -25,16 +25,26 @@ export function useMonths(): [number, (m: number) => void] {
   return [m, (v) => { monthsNow = v; store(MONTH_KEY, v); monthListeners.forEach((l) => l()); }];
 }
 
+// Amortized or actual cost. One setting for every scope; amortized by default, as FinOps reports count it.
+const BASIS_KEY = "cost.basis";
+let basisNow: CostBasis = stored<CostBasis>(BASIS_KEY, "amortized") === "actual" ? "actual" : "amortized";
+const basisListeners = new Set<() => void>();
+export function useBasis(): [CostBasis, (b: CostBasis) => void] {
+  const b = useSyncExternalStore((l) => (basisListeners.add(l), () => basisListeners.delete(l)), () => basisNow);
+  return [b, (v) => { basisNow = v; store(BASIS_KEY, v); basisListeners.forEach((l) => l()); }];
+}
+
 export function CostNav() {
   const { subs, place, go } = useNav();
   const [months] = useMonths();
+  const [basis] = useBasis();
   return (
     <>
       {subs.length > 1 && (
         <div className="mt-3">
           <Tip content={{ title: "All subscriptions", body: "Every subscription together: the total, which subscription and resource group drives it, where it's heading, and Azure Advisor's savings." }} side="right" block>
             <Leaf icon={<LayoutList />} label="All subscriptions" selected={place.tool === "cost" && !place.sub} onClick={() => go({ tool: "cost", all: true })}
-              trailing={<AllAmount key={subs.map((s) => s.id).join()} subs={subs} months={Math.max(3, months)} />} />
+              trailing={<AllAmount key={subs.map((s) => s.id).join()} subs={subs} months={Math.max(3, months)} basis={basis} />} />
           </Tip>
         </div>
       )}
@@ -45,9 +55,9 @@ export function CostNav() {
 
 // Daily cost per resource group, from whichever read has it: the subscription's own page or the
 // all-subscriptions page.
-function useGroupCosts(subId: string, months: number) {
-  const full = useCached<CostRaw>(scopeKey(subId, null, months));
-  const light = useCached<CostSummary>(summaryKey(subId, months));
+function useGroupCosts(subId: string, months: number, basis: CostBasis) {
+  const full = useCached<CostRaw>(scopeKey(subId, null, months, basis));
+  const light = useCached<CostSummary>(summaryKey(subId, months, basis));
   if (full) return { currency: full.currency, n: full.days.length, groups: full.items };
   if (light) return { currency: light.currency, n: light.days.length, groups: light.groups };
   return null;
@@ -58,9 +68,9 @@ const last30Of = (g: { n: number; groups: { key: string; daily: number[] }[] }) 
   return m;
 };
 
-function AllAmount({ subs, months }: { subs: Sub[]; months: number }) {
+function AllAmount({ subs, months, basis }: { subs: Sub[]; months: number; basis: CostBasis }) {
   // Only once every subscription has been read; a partial total would mislead.
-  const parts = subs.map((s) => useCached<CostSummary>(summaryKey(s.id, months))); // eslint-disable-line react-hooks/rules-of-hooks
+  const parts = subs.map((s) => useCached<CostSummary>(summaryKey(s.id, months, basis))); // eslint-disable-line react-hooks/rules-of-hooks
   if (parts.some((p) => !p)) return null;
   const cur = parts[0]!.currency;
   const total = parts.filter((p) => p!.currency === cur).reduce((a, p) => a + [...last30Of({ n: p!.days.length, groups: p!.groups }).values()].reduce((x, y) => x + y, 0), 0);
@@ -72,7 +82,8 @@ function SubCosts({ sub }: { sub: Sub }) {
   const [open, toggle] = useTreeOpen(`costrg:${sub.id}`);
   const groups = useQuery<ResourceGroup[]>(open ? `costrg:${sub.id}` : null, () => api.cost.resourceGroups(sub.id));
   const [months] = useMonths();
-  const costs = useGroupCosts(sub.id, Math.max(3, months));
+  const [basis] = useBasis();
+  const costs = useGroupCosts(sub.id, Math.max(3, months), basis);
   const here = place.tool === "cost" && place.sub?.id === sub.id ? place : null;
   // Last 30 days per group, when the subscription's costs are already loaded.
   const last30 = costs ? last30Of(costs) : new Map<string, number>();

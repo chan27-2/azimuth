@@ -14,7 +14,7 @@ import { Th, sortRows, useColumns, type Col } from "../../ui/resize";
 import { useNav, type Place } from "../../shell/nav";
 import { PURCHASES, analyze, dayBreakdown, money, pctText, portalUrl, scenario, shortDate, typeLabel, type Analysis, type Insight, type ItemStat, type Rec } from "./analyze";
 import { CostChart, Legend, Sparkline } from "./Chart";
-import { scopeKey, useMonths } from "./Nav";
+import { scopeKey, useBasis, useMonths } from "./Nav";
 import { PortfolioView } from "./Portfolio";
 
 type CostPlace = Extract<Place, { tool: "cost" }>;
@@ -28,11 +28,12 @@ export function CostView({ place }: { place: CostPlace }) {
 function ScopeView({ sub, rg, day }: { sub: { id: string; name: string }; rg?: string; day?: string }) {
   const { go } = useNav();
   const [months, setMonths] = useMonths();
+  const [basis] = useBasis();
   const fetchMonths = Math.max(3, months); // 1, 2 and 3 months share one read
-  const key = scopeKey(sub.id, rg, fetchMonths);
-  const q = useQuery<CostRaw>(key, () => api.cost.scope({ subId: sub.id, rg, months: fetchMonths }));
+  const key = scopeKey(sub.id, rg, fetchMonths, basis);
+  const q = useQuery<CostRaw>(key, () => api.cost.scope({ subId: sub.id, rg, months: fetchMonths, basis }));
   const a = useMemo(() => (q.data ? analyze(q.data, { subName: sub.name }) : null), [q.data, sub.name]);
-  const refresh = () => fetchQuery(key, () => api.cost.scope({ subId: sub.id, rg, months: fetchMonths, force: true }), true);
+  const refresh = () => fetchQuery(key, () => api.cost.scope({ subId: sub.id, rg, months: fetchMonths, basis, force: true }), true);
   const setDay = (d: string | null) => go({ tool: "cost", sub, rg, day: d ?? undefined });
 
   return (
@@ -52,6 +53,7 @@ function ScopeView({ sub, rg, day }: { sub: { id: string; name: string }; rg?: s
               <span className="cursor-help whitespace-nowrap text-[12px] text-fg-3">Data to {shortDate(a.lastComplete)}{a.settling ? "+" : ""} · read {ago(q.data!.fetchedAt)}</span>
             </Tip>
           )}
+          <BasisToggle />
           <Tip content={G.cost.months} side="bottom">
             <Select value={months} onChange={setMonths} label="History" options={[1, 2, 3, 6, 12].map((m) => ({ value: m, label: m === 12 ? "1 year" : `${m} month${m === 1 ? "" : "s"}` }))} />
           </Tip>
@@ -79,6 +81,17 @@ function ScopeView({ sub, rg, day }: { sub: { id: string; name: string }; rg?: s
         )}
       </div>
     </div>
+  );
+}
+
+// Amortized or actual cost, for every Costs page at once.
+export function BasisToggle() {
+  const [basis, setBasis] = useBasis();
+  return (
+    <Tabs id="cost-basis" value={basis} onChange={setBasis} items={(["amortized", "actual"] as const).map((b) => ({
+      value: b,
+      label: <Tip content={G.cost.basis[b]} side="bottom"><span>{b === "amortized" ? "Amortized" : "Actual"}</span></Tip>,
+    }))} />
   );
 }
 

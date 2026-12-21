@@ -220,9 +220,13 @@ export const fn = {
 };
 
 export const cost = {
+  basis: {
+    amortized: { title: "Amortized cost", body: "Reservations and savings plans are spread over the days they cover and charged to the subscriptions and resources that used them. Each day shows what running things really costs, with no monthly lumps. Use it to compare subscriptions, track weekly run cost and judge savings. It's how FinOps reports usually count." },
+    actual: { title: "Actual cost", body: "What's invoiced, on the day it's invoiced. A reservation or savings plan is one lump on its purchase day, shown as “Reservations & purchases”, and the usage it covers costs nothing. Use it to reconcile against the invoice and see cash going out. Covered subscriptions look cheaper than they are." },
+  },
   months: { title: "History", body: "Full calendar months plus this month so far. Forecasts, anomalies and savings always use the last 8 weeks, and at least three months are read, so 1, 2 and 3 months load once. Six months and a year take longer." },
   freshness: { title: "How fresh cost data is", body: "Azure records usage within hours, but Cost Management usually takes 8–24 hours (sometimes up to 72) to show it. Today is always partial, and recent days that are still well below normal are treated as still arriving: drawn faint, left out of trends, and replaced by their forecast in totals." },
-  yesterday: { title: "Yesterday", body: "Actual billed cost for yesterday (UTC). If it's still arriving, the final figure will be higher." },
+  yesterday: { title: "Yesterday", body: "Cost for yesterday (UTC), amortized or actual as chosen at the top. If it's still arriving, the final figure will be higher." },
   runRate: { title: "Daily run rate", body: "The average over the last 7 complete days, compared with the 7 days before. A full week, so weekends don't skew it." },
   mtd: { title: "Month to date", body: "Billed so far this calendar month (UTC), including days still arriving. Compared with the same number of days last month." },
   month: { title: "Month-end forecast", body: "What's billed so far plus a forecast for the rest of the month. The forecast follows the weekday pattern and the recent trend, ignores one-off spikes, and starts from the new level after a step change." },

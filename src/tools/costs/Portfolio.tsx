@@ -18,14 +18,15 @@ import { Th, sortRows, useColumns, type Col } from "../../ui/resize";
 import { useNav } from "../../shell/nav";
 import { PURCHASES, analyze, envOfSub, money, pctText, shortDate, type Analysis, type Insight, type ItemStat } from "./analyze";
 import { CostChart, Legend, Sparkline, colorOf } from "./Chart";
-import { summaryKey, useMonths } from "./Nav";
-import { DayDetail, ErrorState, InsightRow, Kpi, RecRow, RefreshNote, SectionHead, useCostWait } from "./View";
+import { summaryKey, useBasis, useMonths } from "./Nav";
+import { BasisToggle, DayDetail, ErrorState, InsightRow, Kpi, RecRow, RefreshNote, SectionHead, useCostWait } from "./View";
 
 type Result = { sub: Sub; data?: CostSummary; error?: QueryError };
 
 export function PortfolioView({ day, setDay }: { day?: string; setDay: (d: string | null) => void }) {
   const { subs, go } = useNav();
   const [months, setMonths] = useMonths();
+  const [basis] = useBasis();
   const fetchMonths = Math.max(3, months);
   const ids = subs.map((s) => s.id).join(",");
   const [done, setDone] = useState(0);
@@ -33,13 +34,13 @@ export function PortfolioView({ day, setDay }: { day?: string; setDay: (d: strin
     setDone(0);
     // Each subscription is cached on its own too, so the sidebar can show its total.
     return Promise.all(subs.map((sub) => {
-      const p = api.cost.summary({ subId: sub.id, months: fetchMonths, force });
-      fetchQuery(summaryKey(sub.id, fetchMonths), () => p, true);
+      const p = api.cost.summary({ subId: sub.id, months: fetchMonths, basis, force });
+      fetchQuery(summaryKey(sub.id, fetchMonths, basis), () => p, true);
       return p.then((data): Result => ({ sub, data }), (e): Result => ({ sub, error: { message: e?.message ?? String(e), code: e?.code } }))
         .finally(() => setDone((d) => d + 1));
     }));
   };
-  const key = `costall:${fetchMonths}:${ids}`;
+  const key = `costall:${fetchMonths}:${basis}:${ids}`;
   const q = useQuery<Result[]>(subs.length ? key : null, () => load(false));
   const refresh = () => fetchQuery(key, () => load(true), true);
   const view = useMemo(() => (q.data ? combine(q.data) : null), [q.data]);
@@ -54,6 +55,7 @@ export function PortfolioView({ day, setDay }: { day?: string; setDay: (d: strin
               <span className="cursor-help whitespace-nowrap text-[12px] text-fg-3">Data to {shortDate(view.subs.lastComplete)}{view.subs.settling ? "+" : ""} · read {ago(view.raw.fetchedAt)}</span>
             </Tip>
           )}
+          <BasisToggle />
           <Tip content={G.cost.months} side="bottom">
             <Select value={months} onChange={setMonths} label="History" options={[1, 2, 3, 6, 12].map((m) => ({ value: m, label: m === 12 ? "1 year" : `${m} month${m === 1 ? "" : "s"}` }))} />
           </Tip>
@@ -312,7 +314,7 @@ function Report({ v, months, day, setDay, onOpenSub, onOpenRg }: {
 const SUB_COLS: Col[] = [
   { key: "name", label: "Subscription", width: 0, flex: true, min: 220 },
   { key: "total30", label: "Last 30 days", width: 110, align: "right" },
-  { key: "avg7", label: "Per day", width: 92, align: "right", title: "Average over the last 7 complete days, without monthly purchases" },
+  { key: "avg7", label: "Per day", width: 92, align: "right", title: "Average over the last 7 complete days, without purchases billed as lump sums" },
   { key: "deltaMonthly", label: "Change", width: 130, align: "right", title: "Last 7 days against the 4 weeks before, as a monthly amount" },
   { key: "month", label: "This month", width: 110, align: "right", title: "Complete days so far plus the last 7 days' rate for the rest of the month" },
   { key: "share", label: "Share", width: 150, align: "right" },
